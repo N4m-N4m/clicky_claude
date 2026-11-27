@@ -30,6 +30,8 @@ public partial class App : Application
     private AutoUpdateService? _autoUpdateService;
     private PromptBoxWindow? _promptBox;
     private ClickyCommandChannel? _commandChannel;
+    private AgentWorkspace? _agentWorkspace;
+    private AgentTaskManager? _agentTasks;
     private ClickyCommand? _startupCommand;
     private SettingsStore? _settingsStore;
     private SecretsStore? _secretsStore;
@@ -131,6 +133,22 @@ public partial class App : Application
         _trayIconManager = new TrayIconManager();
         _trayIconManager.TrayIconClicked += OnTrayIconClicked;
         _trayIconManager.AskRequested += (_, _) => ShowPromptBox();
+        _trayIconManager.StopTasksRequested += (_, _) =>
+        {
+            var stopped = _agentTasks?.StopAll() ?? 0;
+            _trayIconManager?.ShowNotification("Clicky", stopped == 0 ? "No task is running." : $"Stopped {stopped} task(s).");
+        };
+
+        // Agent tasks ("Do" mode, voice "task ...", --task): one claude -p per task.
+        _agentWorkspace = new AgentWorkspace();
+        _agentWorkspace.Prepare();
+        _agentTasks = new AgentTaskManager(
+            new AgentTaskRunner(),
+            _agentWorkspace,
+            _companionViewModel!,
+            action => Dispatcher.InvokeAsync(action),
+            () => _settingsStore!.AgentModel);
+        _agentTasks.TaskFinished += OnAgentTaskFinished;
         _trayIconManager.SettingsClicked += OnSettingsClicked;
         _trayIconManager.ModelSelected += OnModelSelected;
         _trayIconManager.OverlayTestRequested += OnOverlayTestRequested;
@@ -238,6 +256,7 @@ public partial class App : Application
             speechOutputAvailable: HasSpeechOutput(_secretsStore!));
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
         _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
+        _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task, activate: false));
         _companionManager.Start();
 
         // The prompt box depends on whether speech is set up, so rebuild it
@@ -245,6 +264,8 @@ public partial class App : Application
         _promptBox?.Close();
         _promptBox = new PromptBoxWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
         _promptBox.PromptSubmitted += (text, speak) => _companionManager?.SubmitTypedPrompt(text, speak);
+        _promptBox.TaskSubmitted += text => _agentTasks?.Start(text);
+        _promptBox.AgentNames = _agentWorkspace?.AgentNames() ?? Array.Empty<string>();
     }
 
     /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
@@ -264,6 +285,9 @@ public partial class App : Application
                 case ClickyCommandChannel.Prompt when !string.IsNullOrWhiteSpace(command.Text):
                     ShowPromptBox(activate: false);
                     _promptBox?.SubmitText(command.Text!, command.Speak);
+                    return null;
+                case ClickyCommandChannel.Task when !string.IsNullOrWhiteSpace(command.Text):
+                    StartAgentTask(command.Text!, activate: false);
                     return null;
                 default:
                     return $"unknown command '{command.Command}'";
@@ -286,6 +310,29 @@ public partial class App : Application
 
         DebugLog.Write($"[CMD] confirm decision={(decision ? "allowed" : "denied")}");
         return decision ? null : "denied by the user";
+    }
+
+    /// <summary>Starts an agent task and shows its progress in the prompt box.</summary>
+    private void StartAgentTask(string text, bool activate)
+    {
+        ShowPromptBox(activate);
+        _promptBox?.SubmitTask(text);
+    }
+
+    private void OnAgentTaskFinished(AgentTaskRecord task)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            var firstLine = (task.Result ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            if (firstLine.Length > 180) firstLine = firstLine[..179] + "…";
+            var title = task.Status switch
+            {
+                AgentTaskStatus.Done => "Task done",
+                AgentTaskStatus.Stopped => "Task stopped",
+                _ => "Task failed",
+            };
+            _trayIconManager?.ShowNotification(title, firstLine, isError: task.Status == AgentTaskStatus.Failed);
+        });
     }
 
     /// <summary>Opens the typed-prompt box (Ctrl+Alt+Space or tray "Ask…").</summary>
@@ -653,6 +700,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _commandChannel?.Dispose();
+        _agentTasks?.Dispose();
         // Hard deadline: force-kill the process after 3s no matter what.
         // This runs on a thread-pool thread so a blocked UI thread can't prevent it.
         _ = Task.Run(async () =>

@@ -29,6 +29,15 @@ public static class DesignData
             "the left panel is the solution explorer. it lists every project in the solution and the files inside them; double clicking a file opens it in the editor in the middle. the bottom panel is the output window, which shows build and test results.", 6)),
     };
 
+    public static CompanionViewModel PromptTaskRunning() => new()
+    {
+        LlmModelDisplay = "Claude Sonnet (subscription)",
+        LastPromptText = "@research: what changed in .NET 10 for WPF apps?",
+        ResponseText = "Found the release notes; checking the WPF section now.",
+        IsAgentRunning = true,
+        AgentProgressText = "Reading learn.microsoft.com/dotnet/core/whats-new/dotnet-10…",
+    };
+
     public static CompanionViewModel PromptError() => new()
     {
         LlmModelDisplay = "Claude Sonnet (subscription)",

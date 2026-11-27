@@ -271,13 +271,13 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
 public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
 {
     private readonly Process _process;
-    private readonly string _systemPromptFile;
+    private readonly string? _tempFile;
     private readonly StringBuilder _stderr = new();
 
-    private ClaudeCodeCliProcess(Process process, string systemPromptFile)
+    private ClaudeCodeCliProcess(Process process, string? tempFile)
     {
         _process = process;
-        _systemPromptFile = systemPromptFile;
+        _tempFile = tempFile;
         _process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is null) return;
@@ -289,6 +289,14 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
         };
         _process.BeginErrorReadLine();
     }
+
+    internal static readonly string[] InheritedSessionVariables =
+    {
+        "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION",
+        "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+        "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_ARTIFACT",
+    };
 
     /// <summary>The executable: <c>CLICKY_CLAUDE_PATH</c> if set, otherwise <c>claude</c> on PATH.</summary>
     public static string ExecutablePath =>
@@ -317,11 +325,25 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
     {
         var promptFile = Path.Combine(Path.GetTempPath(), $"clicky-claude-prompt-{Guid.NewGuid():N}.txt");
         File.WriteAllText(promptFile, launch.SystemPrompt, new UTF8Encoding(false));
+        return StartProcess(BuildArguments(launch, promptFile), launch.WorkingDirectory, promptFile);
+    }
 
+    /// <summary>Starts an agent task process (see <see cref="AgentTaskRunner"/>).</summary>
+    public static IClaudeCodeProcess StartAgent(AgentTaskLaunch launch)
+    {
+        Directory.CreateDirectory(launch.WorkingDirectory);
+        var process = (ClaudeCodeCliProcess)StartProcess(AgentTaskRunner.BuildArguments(launch), launch.WorkingDirectory, tempFile: null);
+        // -p with a prompt argument still waits for stdin to close.
+        process._process.StandardInput.Close();
+        return process;
+    }
+
+    private static IClaudeCodeProcess StartProcess(IReadOnlyList<string> arguments, string workingDirectory, string? tempFile)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = ExecutablePath,
-            WorkingDirectory = launch.WorkingDirectory,
+            WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -331,7 +353,7 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
             StandardErrorEncoding = new UTF8Encoding(false),
             StandardInputEncoding = new UTF8Encoding(false),
         };
-        foreach (var arg in BuildArguments(launch, promptFile))
+        foreach (var arg in arguments)
             psi.ArgumentList.Add(arg);
 
         // An API key in the environment would make Claude Code bill that key
@@ -339,15 +361,21 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
         psi.Environment.Remove("ANTHROPIC_API_KEY");
         psi.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
 
+        // When Clicky itself was started from inside a Claude Code session,
+        // don't let its processes attach to that session (messaging socket,
+        // child-session markers). CLAUDE_CONFIG_DIR stays: it locates the sign-in.
+        foreach (var name in InheritedSessionVariables)
+            psi.Environment.Remove(name);
+
         try
         {
             var process = Process.Start(psi)
                 ?? throw new InvalidOperationException("Could not start Claude Code.");
-            return new ClaudeCodeCliProcess(process, promptFile);
+            return new ClaudeCodeCliProcess(process, tempFile);
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
-            TryDelete(promptFile);
+            TryDelete(tempFile);
             throw new InvalidOperationException(
                 "Claude Code (`claude`) was not found. Install it from https://claude.com/claude-code " +
                 "and sign in, or set CLICKY_CLAUDE_PATH.", ex);
@@ -380,11 +408,12 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
             // Already gone.
         }
         _process.Dispose();
-        TryDelete(_systemPromptFile);
+        TryDelete(_tempFile);
     }
 
-    private static void TryDelete(string path)
+    private static void TryDelete(string? path)
     {
+        if (path is null) return;
         try { File.Delete(path); } catch { }
     }
 }

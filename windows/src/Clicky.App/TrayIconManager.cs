@@ -64,6 +64,11 @@ public sealed class TrayIconManager : IDisposable
     /// </summary>
     public event EventHandler? TrayIconClicked;
     public event EventHandler? AskRequested;
+    public event EventHandler? StopTasksRequested;
+
+    /// <summary>A short notification from the tray icon (task finished, etc.).</summary>
+    public void ShowNotification(string title, string message, bool isError = false) =>
+        _trayIcon.ShowBalloonTip(title, message, isError ? BalloonIcon.Warning : BalloonIcon.Info);
 
     /// <summary>Raised when the user clicks Settings... in the context menu.</summary>
     public event EventHandler? SettingsClicked;
@@ -129,6 +134,9 @@ public sealed class TrayIconManager : IDisposable
 
         menu.Items.Add(openItem);
         menu.Items.Add(askItem);
+        var stopTasksItem = new MenuItem { Header = "Stop tasks" };
+        stopTasksItem.Click += (_, _) => StopTasksRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(stopTasksItem);
         menu.Items.Add(settingsItem);
         menu.Items.Add(_modelSubmenu);
         menu.Items.Add(testOverlayItem);

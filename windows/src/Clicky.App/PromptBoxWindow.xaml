@@ -50,6 +50,36 @@
             </Setter>
         </Style>
 
+        <!-- Ask/Do segments: the selected mode is filled, the other is plain text. -->
+        <Style x:Key="Segment" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Seg" CornerRadius="4" Padding="9,2" Background="Transparent"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Seg" Property="Background" Value="#38383A" />
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Seg" Property="BorderBrush" Value="{StaticResource TextTertiary}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Flat checkbox: a small box that fills with the accent when on. -->
         <Style x:Key="QuietCheck" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
@@ -102,6 +132,7 @@
             <Grid Margin="16,14,16,12">
                 <TextBlock x:Name="Placeholder"
                            Text="Ask about your screen…"
+                           TextTrimming="CharacterEllipsis"
                            FontSize="15"
                            Foreground="{StaticResource TextTertiary}"
                            IsHitTestVisible="False"
@@ -164,13 +195,32 @@
             <!-- Footer: options for the next send, and who answers -->
             <Border Height="0.5" Background="{StaticResource BorderSubtle}" />
             <Grid Margin="16,9,16,10">
-                <CheckBox x:Name="SpeakReplyCheck"
-                          AutomationProperties.AutomationId="SpeakReplyCheck"
-                          Style="{StaticResource QuietCheck}"
-                          Content="Speak reply"
-                          HorizontalAlignment="Left" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Border CornerRadius="5" Background="#141416" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="AskMode"
+                                         AutomationProperties.AutomationId="AskMode"
+                                         GroupName="Mode" Style="{StaticResource Segment}"
+                                         Content="Ask" IsChecked="True"
+                                         Checked="Mode_Changed" />
+                            <RadioButton x:Name="DoMode"
+                                         AutomationProperties.AutomationId="DoMode"
+                                         GroupName="Mode" Style="{StaticResource Segment}"
+                                         Content="Do"
+                                         Checked="Mode_Changed" />
+                        </StackPanel>
+                    </Border>
+                    <CheckBox x:Name="SpeakReplyCheck"
+                              AutomationProperties.AutomationId="SpeakReplyCheck"
+                              Style="{StaticResource QuietCheck}"
+                              Content="Speak reply"
+                              Margin="14,0,0,0"
+                              VerticalAlignment="Center" />
+                </StackPanel>
                 <TextBlock x:Name="StatusText"
                            AutomationProperties.AutomationId="StatusText"
+                           MaxWidth="260"
+                           TextTrimming="CharacterEllipsis"
                            HorizontalAlignment="Right"
                            VerticalAlignment="Center"
                            FontSize="12"

@@ -169,6 +169,9 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// </summary>
     public event EventHandler? TypedPromptRequested;
 
+    /// <summary>Raised when a spoken request starts with "task" or "agent": the task text.</summary>
+    public event Action<string>? AgentTaskRequested;
+
     private readonly bool _voiceInputAvailable;
     private readonly bool _speechOutputAvailable;
 
@@ -492,6 +495,15 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             }
 
             // Send transcript to Claude with screenshots
+            if (AgentTaskRequested is not null && VoiceTaskRouter.TryExtractTask(transcript, out var task))
+            {
+                ClearCaptureOnPress();
+                DebugLog.Write($"[VOICE] routed to agent task chars={task.Length}");
+                await _dispatcher.InvokeAsync(() => _viewModel.VoiceState = VoiceState.Idle);
+                AgentTaskRequested.Invoke(task);
+                return;
+            }
+
             SendTranscriptToClaudeWithScreenshot(transcript);
         }
         catch (Exception ex)

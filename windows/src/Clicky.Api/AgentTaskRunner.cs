@@ -1,0 +1,197 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Clicky.Api;
+
+/// <summary>How one agent task is started.</summary>
+public sealed record AgentTaskLaunch(
+    string Prompt,
+    string WorkingDirectory,
+    string Model,
+    string? AgentName,
+    string? McpConfigPath,
+    IReadOnlyList<string> AllowedTools,
+    string? PermissionPromptTool);
+
+/// <summary>Something that happened while an agent task ran.</summary>
+public abstract record AgentTaskEvent
+{
+    /// <summary>The agent is using a tool (human-readable, e.g. "Looking at your screen").</summary>
+    public sealed record Step(string Description) : AgentTaskEvent;
+
+    /// <summary>Text the agent wrote between steps.</summary>
+    public sealed record Note(string Text) : AgentTaskEvent;
+
+    /// <summary>The task ended. <see cref="IsError"/> covers failures and refusals.</summary>
+    public sealed record Finished(string Result, bool IsError, int Turns, TimeSpan Duration, int PermissionDenials) : AgentTaskEvent;
+}
+
+/// <summary>
+/// Runs one multi-step task in its own <c>claude -p</c> process (the user's
+/// Claude subscription via Claude Code), with Clicky's MCP tools, the user's
+/// Claude Code setup (connectors, skills, agents) and a permission prompt
+/// that routes risky tool use to Clicky's Allow/Deny window.
+/// </summary>
+public sealed class AgentTaskRunner
+{
+    /// <summary>Tools an agent may use without asking: reading, searching, looking.</summary>
+    public static readonly IReadOnlyList<string> DefaultAllowedTools = new[]
+    {
+        "mcp__clicky__look",
+        "mcp__clicky__point",
+        // act asks the user itself for every action that needs it, so it must
+        // not also go through the permission prompt (that would ask twice).
+        "mcp__clicky__act",
+        "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+    };
+
+    public const string DefaultPermissionPromptTool = "mcp__clicky__approve";
+
+    private readonly Func<AgentTaskLaunch, IClaudeCodeProcess> _start;
+
+    public AgentTaskRunner(Func<AgentTaskLaunch, IClaudeCodeProcess>? start = null)
+    {
+        _start = start ?? ClaudeCodeCliProcess.StartAgent;
+    }
+
+    /// <summary>
+    /// Runs the task to completion, reporting events as they happen. Cancelling
+    /// <paramref name="ct"/> stops the agent (its process tree is killed).
+    /// </summary>
+    public async Task<AgentTaskEvent.Finished> RunAsync(
+        AgentTaskLaunch launch,
+        Action<AgentTaskEvent> onEvent,
+        CancellationToken ct)
+    {
+        var started = Stopwatch.StartNew();
+        using var process = _start(launch);
+        using var registration = ct.Register(process.Dispose);
+
+        while (true)
+        {
+            string? line;
+            try
+            {
+                line = await process.ReadLineAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ct);
+            }
+
+            if (line is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                var failed = new AgentTaskEvent.Finished(
+                    "Claude Code stopped before finishing. " + process.StandardErrorTail,
+                    IsError: true, Turns: 0, started.Elapsed, PermissionDenials: 0);
+                onEvent(failed);
+                return failed;
+            }
+
+            foreach (var evt in ParseLine(line))
+            {
+                onEvent(evt);
+                if (evt is AgentTaskEvent.Finished finished)
+                    return finished;
+            }
+        }
+    }
+
+    /// <summary>Turns one stream-json line into zero or more events.</summary>
+    internal static IEnumerable<AgentTaskEvent> ParseLine(string line)
+    {
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(line); }
+        catch (JsonException) { yield break; }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+
+            if (type == "assistant" &&
+                root.TryGetProperty("message", out var message) &&
+                message.TryGetProperty("content", out var content) &&
+                content.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var block in content.EnumerateArray())
+                {
+                    var blockType = block.TryGetProperty("type", out var bt) ? bt.GetString() : null;
+                    if (blockType == "tool_use")
+                    {
+                        var name = block.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        var input = block.TryGetProperty("input", out var i) ? i : default;
+                        yield return new AgentTaskEvent.Step(DescribeTool(name, input));
+                    }
+                    else if (blockType == "text" &&
+                             block.TryGetProperty("text", out var text) &&
+                             !string.IsNullOrWhiteSpace(text.GetString()))
+                    {
+                        yield return new AgentTaskEvent.Note(text.GetString()!.Trim());
+                    }
+                }
+            }
+            else if (type == "result")
+            {
+                var isError = root.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
+                var result = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String
+                    ? r.GetString() ?? ""
+                    : root.TryGetProperty("subtype", out var st) ? $"stopped: {st.GetString()}" : "";
+                var turns = root.TryGetProperty("num_turns", out var nt) && nt.TryGetInt32(out var tn) ? tn : 0;
+                var ms = root.TryGetProperty("duration_ms", out var d) && d.TryGetInt64(out var dm) ? dm : 0;
+                var denials = root.TryGetProperty("permission_denials", out var pd) && pd.ValueKind == JsonValueKind.Array
+                    ? pd.GetArrayLength()
+                    : 0;
+                yield return new AgentTaskEvent.Finished(result.Trim(), isError, turns, TimeSpan.FromMilliseconds(ms), denials);
+            }
+        }
+    }
+
+    /// <summary>A short, plain description of a tool call for the progress line.</summary>
+    internal static string DescribeTool(string name, JsonElement input)
+    {
+        string Field(string key) =>
+            input.ValueKind == JsonValueKind.Object && input.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? ""
+                : "";
+
+        return name switch
+        {
+            "mcp__clicky__look" => "Looking at your screen",
+            "mcp__clicky__point" => "Pointing at " + (Field("label") is { Length: > 0 } l ? l : "something"),
+            "mcp__clicky__act" => $"Asking to {Field("action_type")} {Field("target")}".TrimEnd(),
+            "WebSearch" => $"Searching the web for “{Field("query")}”",
+            "WebFetch" => $"Reading {Field("url")}",
+            "Read" => $"Reading {Path.GetFileName(Field("file_path"))}",
+            "Glob" or "Grep" => "Searching files",
+            "Bash" => "Running a command",
+            "Write" or "Edit" => $"Editing {Path.GetFileName(Field("file_path"))}",
+            "TodoWrite" => "Planning the steps",
+            _ when name.StartsWith("mcp__", StringComparison.Ordinal) => $"Using {name.Split("__").Last().Replace('_', ' ')}",
+            _ => $"Using {name}",
+        };
+    }
+
+    /// <summary>The CLI arguments. The prompt goes first: some flags take several values.</summary>
+    public static IReadOnlyList<string> BuildArguments(AgentTaskLaunch launch)
+    {
+        var args = new List<string>
+        {
+            "-p", launch.Prompt,
+            "--output-format", "stream-json",
+            "--verbose",
+            "--model", launch.Model,
+        };
+        if (!string.IsNullOrWhiteSpace(launch.AgentName))
+            args.AddRange(new[] { "--agent", launch.AgentName! });
+        if (!string.IsNullOrWhiteSpace(launch.McpConfigPath))
+            args.AddRange(new[] { "--mcp-config", launch.McpConfigPath! });
+        if (!string.IsNullOrWhiteSpace(launch.PermissionPromptTool))
+            args.AddRange(new[] { "--permission-prompt-tool", launch.PermissionPromptTool! });
+        if (launch.AllowedTools.Count > 0)
+            args.AddRange(new[] { "--allowedTools", string.Join(",", launch.AllowedTools) });
+        return args;
+    }
+}

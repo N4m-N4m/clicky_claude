@@ -62,6 +62,13 @@ public class SettingsStore
     /// Hides Clicky's idle cursor-following overlay while still allowing
     /// explicit AI pointing/drawing after a voice turn.
     /// </summary>
+    /// <summary>Claude Code model alias for agent tasks ("opus", "sonnet", "haiku").</summary>
+    public string AgentModel
+    {
+        get { lock (_lock) return _data.AgentModel; }
+        set { lock (_lock) { _data.AgentModel = value; Save(); } }
+    }
+
     public bool GamerModeEnabled
     {
         get { lock (_lock) return _data.GamerModeEnabled; }
@@ -130,6 +137,9 @@ public class SettingsStore
 
         [JsonPropertyName("llmModel")]
         public string LlmModel { get; set; } = "sonnet";
+
+        [JsonPropertyName("agentModel")]
+        public string AgentModel { get; set; } = "opus";
 
         [JsonPropertyName("elevenLabsVoiceId")]
         // Default to Adam — one of ElevenLabs' built-in default voices that free

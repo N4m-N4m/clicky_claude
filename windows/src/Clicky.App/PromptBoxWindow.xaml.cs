@@ -17,8 +17,17 @@ public partial class PromptBoxWindow : Window
     private CompanionViewModel _viewModel;
     private bool _turnStartedHere;
 
-    /// <summary>Raised when the user sends a prompt: (text, speakReply).</summary>
+    /// <summary>Raised when the user asks a question: (text, speakReply).</summary>
     public event Action<string, bool>? PromptSubmitted;
+
+    /// <summary>Raised when the user hands over a task (Do mode): the text, possibly "@agent ...".</summary>
+    public event Action<string>? TaskSubmitted;
+
+    /// <summary>Saved agent names, shown in the Do placeholder and matched after "@".</summary>
+    public IReadOnlyList<string> AgentNames { get; set; } = Array.Empty<string>();
+
+    private bool _showingTask;
+    private readonly bool _speechAvailable;
 
     /// <summary>Design-time only (WpfSnapshot, XAML designer): shows the reply area for whatever DataContext is set.</summary>
     public PromptBoxWindow() : this(new CompanionViewModel(), speechAvailable: true)
@@ -31,6 +40,12 @@ public partial class PromptBoxWindow : Window
             _viewModel.PropertyChanged -= OnViewModelChanged;
             _viewModel = vm;
             _viewModel.PropertyChanged += OnViewModelChanged;
+            if (vm.IsAgentRunning)
+            {
+                AgentNames = new[] { "daily-brief", "desktop-operator", "inbox-triage", "research" };
+                DoMode.IsChecked = true;
+                _showingTask = true;
+            }
             UpdateStatus();
         };
     }
@@ -42,6 +57,7 @@ public partial class PromptBoxWindow : Window
         DataContext = viewModel;
 
         // Without a speech service there is nothing to toggle.
+        _speechAvailable = speechAvailable;
         SpeakReplyCheck.Visibility = speechAvailable ? Visibility.Visible : Visibility.Collapsed;
         SpeakReplyCheck.IsChecked = false;
 
@@ -50,7 +66,9 @@ public partial class PromptBoxWindow : Window
         UpdateStatus();
     }
 
-    private bool IsBusy => _viewModel.VoiceState is VoiceState.Processing or VoiceState.Responding;
+    // A running task keeps the box open while focus moves to its confirmation windows.
+    private bool IsBusy => _viewModel.VoiceState is VoiceState.Processing or VoiceState.Responding
+        || (_showingTask && _viewModel.IsAgentRunning);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -98,8 +116,26 @@ public partial class PromptBoxWindow : Window
         Top = work.Top / scale + heightDip * 0.28;
     }
 
-    private void PromptInput_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) =>
+    private void PromptInput_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
         Placeholder.Visibility = string.IsNullOrEmpty(PromptInput.Text) ? Visibility.Visible : Visibility.Collapsed;
+
+        // "@research ..." is always a task.
+        var text = PromptInput.Text;
+        if (text.StartsWith('@') && AgentNames.Any(n => text.StartsWith("@" + n + " ", StringComparison.OrdinalIgnoreCase)))
+            DoMode.IsChecked = true;
+    }
+
+    private void Mode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (Placeholder is null || SpeakReplyCheck is null) return; // during InitializeComponent
+        var isTask = DoMode.IsChecked == true;
+        Placeholder.Text = isTask
+            ? "A task…" + (AgentNames.Count > 0 ? "    " + string.Join("  ", AgentNames.Select(n => "@" + n)) : "")
+            : "Ask about your screen…";
+        // Task results are read, not spoken: the option has no job in Do mode.
+        SpeakReplyCheck.Visibility = !isTask && _speechAvailable ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void PromptInput_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -130,13 +166,27 @@ public partial class PromptBoxWindow : Window
         var text = PromptInput.Text.Trim();
         if (text.Length == 0) return;
         PromptInput.Clear();
-        SubmitText(text, SpeakReplyCheck.IsChecked == true);
+        if (DoMode.IsChecked == true)
+            SubmitTask(text);
+        else
+            SubmitText(text, SpeakReplyCheck.IsChecked == true);
+    }
+
+    /// <summary>Hands a task to an agent (also used by the command pipe).</summary>
+    public void SubmitTask(string text)
+    {
+        _turnStartedHere = true;
+        _showingTask = true;
+        ReplyArea.Visibility = Visibility.Visible;
+        TaskSubmitted?.Invoke(text.Trim());
+        UpdateStatus();
     }
 
     /// <summary>Sends a prompt as if typed (also used by the command pipe).</summary>
     public void SubmitText(string text, bool speak)
     {
         _turnStartedHere = true;
+        _showingTask = false;
         ReplyArea.Visibility = Visibility.Visible;
         PromptSubmitted?.Invoke(text.Trim(), speak);
         UpdateStatus();
@@ -144,18 +194,22 @@ public partial class PromptBoxWindow : Window
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(CompanionViewModel.VoiceState) or nameof(CompanionViewModel.LlmModelDisplay))
+        if (e.PropertyName is nameof(CompanionViewModel.VoiceState) or nameof(CompanionViewModel.LlmModelDisplay)
+            or nameof(CompanionViewModel.AgentProgressText) or nameof(CompanionViewModel.IsAgentRunning))
             Dispatcher.InvokeAsync(UpdateStatus);
     }
 
     private void UpdateStatus()
     {
-        StatusText.Text = _viewModel.VoiceState switch
-        {
-            VoiceState.Processing => "Thinking…",
-            VoiceState.Responding => "Speaking…",
-            _ => _viewModel.LlmModelDisplay,
-        };
+        StatusText.Text = _showingTask && _viewModel.AgentProgressText is { } progress
+            ? progress
+            : _viewModel.VoiceState switch
+            {
+                VoiceState.Processing => "Thinking…",
+                VoiceState.Responding => "Speaking…",
+                _ => _showingTask ? "Task finished" : _viewModel.LlmModelDisplay,
+            };
+        StatusText.ToolTip = StatusText.Text;
 
         // A voice turn started elsewhere shouldn't open this box's reply area.
         if (!_turnStartedHere) ReplyArea.Visibility = Visibility.Collapsed;

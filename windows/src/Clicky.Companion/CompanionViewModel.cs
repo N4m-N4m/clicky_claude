@@ -191,6 +191,33 @@ public sealed class CompanionViewModel : INotifyPropertyChanged
 
     public bool HasResponseText => !string.IsNullOrWhiteSpace(_responseText);
 
+    private bool _isAgentRunning;
+    private string? _agentProgressText;
+
+    /// <summary>True while at least one agent task is running.</summary>
+    public bool IsAgentRunning
+    {
+        get => _isAgentRunning;
+        set
+        {
+            if (_isAgentRunning == value) return;
+            _isAgentRunning = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>What the shown agent task is doing right now ("Searching the web…").</summary>
+    public string? AgentProgressText
+    {
+        get => _agentProgressText;
+        set
+        {
+            if (_agentProgressText == value) return;
+            _agentProgressText = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>What the user last said or typed.</summary>
     public string? LastPromptText
     {
