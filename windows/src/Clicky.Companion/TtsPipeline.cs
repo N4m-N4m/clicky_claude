@@ -11,7 +11,7 @@ namespace Clicky.Companion;
 /// </summary>
 internal sealed class TtsPipeline : IAsyncDisposable
 {
-    private readonly ElevenLabsTtsClient _ttsClient;
+    private readonly ISpeechSynthesizer _ttsClient;
     private readonly Channel<string> _sentenceChannel;
     private readonly CancellationTokenSource _pipelineCts;
     private readonly Task _consumerTask;
@@ -19,7 +19,7 @@ internal sealed class TtsPipeline : IAsyncDisposable
     private readonly bool _enabled;
 
     /// <param name="enabled">False makes the pipeline silent: sentences are dropped (typed turns with "speak reply" off, or no speech service set up).</param>
-    public TtsPipeline(ElevenLabsTtsClient ttsClient, CancellationToken externalCt, Action<string>? onSpeakStarted = null, bool enabled = true)
+    public TtsPipeline(ISpeechSynthesizer ttsClient, CancellationToken externalCt, Action<string>? onSpeakStarted = null, bool enabled = true)
     {
         _ttsClient = ttsClient;
         _enabled = enabled;

@@ -280,8 +280,32 @@
             <!-- Separator -->
             <Border Height="0.5" Background="{StaticResource BorderSubtle}" Margin="0,0,0,20" />
 
+            <!-- Speech engines: local by default, cloud when its key is saved -->
+            <TextBlock Text="SPEECH TO TEXT"
+                       FontSize="10" FontWeight="SemiBold"
+                       Foreground="{StaticResource TextTertiary}"
+                       Margin="0,0,0,6" />
+            <ComboBox x:Name="SpeechInputCombo"
+                      Style="{StaticResource DarkComboBox}"
+                      ItemsSource="{Binding SpeechInputChoices}"
+                      DisplayMemberPath="Display"
+                      SelectedValuePath="Value"
+                      SelectedValue="{Binding SelectedSpeechInput, Mode=TwoWay}"
+                      Margin="0,0,0,12" />
+            <TextBlock Text="VOICE"
+                       FontSize="10" FontWeight="SemiBold"
+                       Foreground="{StaticResource TextTertiary}"
+                       Margin="0,0,0,6" />
+            <ComboBox x:Name="SpeechOutputCombo"
+                      Style="{StaticResource DarkComboBox}"
+                      ItemsSource="{Binding SpeechOutputChoices}"
+                      DisplayMemberPath="Display"
+                      SelectedValuePath="Value"
+                      SelectedValue="{Binding SelectedSpeechOutput, Mode=TwoWay}"
+                      Margin="0,0,0,20" />
+
             <!-- API KEYS header -->
-            <TextBlock Text="VOICE KEYS (OPTIONAL)"
+            <TextBlock Text="CLOUD VOICE KEYS (OPTIONAL)"
                        FontSize="10" FontWeight="SemiBold"
                        Foreground="{StaticResource TextTertiary}"
                        Margin="0,0,0,12" />

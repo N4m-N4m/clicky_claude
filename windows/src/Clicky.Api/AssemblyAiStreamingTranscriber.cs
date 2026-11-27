@@ -9,7 +9,7 @@ namespace Clicky.Api;
 /// Streams real-time speech-to-text via AssemblyAI's v3 WebSocket API,
 /// mirroring <c>AssemblyAIStreamingTranscriptionProvider.swift</c> in the Mac reference.
 /// </summary>
-public sealed class AssemblyAiStreamingTranscriber
+public sealed class AssemblyAiStreamingTranscriber : ISpeechTranscriber
 {
     private static readonly Uri AssemblyAiWsBase = new("wss://streaming.assemblyai.com/v3/ws");
     private static readonly Uri AssemblyAiTokenUri = new("https://streaming.assemblyai.com/v3/token?expires_in_seconds=60");
@@ -45,6 +45,9 @@ public sealed class AssemblyAiStreamingTranscriber
 
         return new TranscriptionSession(ws);
     }
+
+    async Task<ITranscriptionSession> ISpeechTranscriber.StartSessionAsync(IReadOnlyList<string>? keyterms, CancellationToken ct) =>
+        await StartSessionAsync(keyterms, ct).ConfigureAwait(false);
 
     /// <summary>
     /// Fetches a single-use temporary token directly from AssemblyAI's token endpoint.
@@ -127,7 +130,7 @@ public sealed class AssemblyAiStreamingTranscriber
 /// Represents an active AssemblyAI streaming transcription session.
 /// Audio frames are written in; transcript updates come out via events.
 /// </summary>
-public sealed class TranscriptionSession : IDisposable
+public sealed class TranscriptionSession : ITranscriptionSession
 {
     private const double ExplicitFinalGracePeriodSeconds = 1.4;
 

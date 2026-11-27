@@ -45,8 +45,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     private readonly GlobalPushToTalkHook _hook;
     private ILlmClient _llmClient;
     private readonly object _swapLock = new();
-    private readonly AssemblyAiStreamingTranscriber _transcriber;
-    private readonly ElevenLabsTtsClient _ttsClient;
+    private readonly ISpeechTranscriber _transcriber;
+    private readonly ISpeechSynthesizer _ttsClient;
     private readonly Dispatcher _dispatcher;
     private readonly OverlayWindowManager? _overlayManager;
     private readonly string? _microphoneDeviceId;
@@ -67,7 +67,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
     // Active recording session state
     private MicrophoneCapture? _activeMicCapture;
-    private TranscriptionSession? _activeTranscriptionSession;
+    private ITranscriptionSession? _activeTranscriptionSession;
     private CancellationTokenSource? _micCaptureCts;
 
     // Capture-on-press: kick off screen capture when the key is first pressed so
@@ -182,8 +182,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         CompanionViewModel viewModel,
         GlobalPushToTalkHook hook,
         ILlmClient llmClient,
-        AssemblyAiStreamingTranscriber transcriber,
-        ElevenLabsTtsClient ttsClient,
+        ISpeechTranscriber transcriber,
+        ISpeechSynthesizer ttsClient,
         Dispatcher dispatcher,
         OverlayWindowManager? overlayManager = null,
         string? microphoneDeviceId = null,
@@ -311,7 +311,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
         if (!_voiceInputAvailable)
         {
-            _viewModel.LastError = "Voice needs an AssemblyAI key in Settings. Press Ctrl+Alt+Space to type instead.";
+            _viewModel.LastError = "Voice input is off in Settings. Press Ctrl+Alt+Space to type instead.";
             return;
         }
 

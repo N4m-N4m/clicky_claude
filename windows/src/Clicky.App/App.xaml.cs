@@ -29,6 +29,7 @@ public partial class App : Application
     private DispatcherTimer? _permissionPollTimer;
     private AutoUpdateService? _autoUpdateService;
     private PromptBoxWindow? _promptBox;
+    private WhisperLocalTranscriber? _whisper;
     private ClickyCommandChannel? _commandChannel;
     private AgentWorkspace? _agentWorkspace;
     private AgentTaskManager? _agentTasks;
@@ -257,8 +258,8 @@ public partial class App : Application
             llmProvider: _settingsStore.LlmProvider,
             llmModel: _settingsStore.LlmModel,
             useRedesignedPointingProtocol: UseRedesignedPointingProtocolByDefault,
-            voiceInputAvailable: HasVoiceInput(_secretsStore!),
-            speechOutputAvailable: HasSpeechOutput(_secretsStore!));
+            voiceInputAvailable: SpeechInputEngine != SpeechServices.Off,
+            speechOutputAvailable: ttsClient is not NullSpeechSynthesizer);
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
         _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
         _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task, activate: false));
@@ -385,18 +386,61 @@ public partial class App : Application
         };
     }
 
-    private AssemblyAiStreamingTranscriber BuildTranscriber()
+    private string SpeechInputEngine =>
+        SpeechServices.ResolveInput(_settingsStore!.SpeechInput, HasVoiceInput(_secretsStore!));
+
+    private string SpeechOutputEngine =>
+        SpeechServices.ResolveOutput(_settingsStore!.SpeechOutput, HasSpeechOutput(_secretsStore!));
+
+    private ISpeechTranscriber BuildTranscriber()
     {
-        var key = _secretsStore!.Read(SecretsStore.AssemblyAiApiKey) ?? "";
-        return new AssemblyAiStreamingTranscriber(key);
+        if (SpeechInputEngine == SpeechServices.AssemblyAi)
+            return new AssemblyAiStreamingTranscriber(_secretsStore!.Read(SecretsStore.AssemblyAiApiKey) ?? "");
+
+        // Local Whisper (also the placeholder when voice input is off; it is never started then).
+        _whisper ??= new WhisperLocalTranscriber(Environment.GetEnvironmentVariable("CLICKY_WHISPER_MODEL"));
+        if (SpeechInputEngine == SpeechServices.LocalWhisper && !_whisper.IsModelReady)
+            _ = DownloadWhisperModelAsync(_whisper);
+        return _whisper;
     }
 
-    private ElevenLabsTtsClient BuildTtsClient()
+    private async Task DownloadWhisperModelAsync(WhisperLocalTranscriber whisper)
     {
-        var key = _secretsStore!.Read(SecretsStore.ElevenLabsApiKey) ?? "";
-        var voiceId = _settingsStore!.ElevenLabsVoiceId;
-        var outputDeviceId = _settingsStore.SpeakerDeviceId;
-        return new ElevenLabsTtsClient(key, voiceId, outputDeviceId);
+        DebugLog.Write($"[VOICE] downloading local speech model to {whisper.ModelPath}");
+        try
+        {
+            await whisper.EnsureModelAsync().ConfigureAwait(false);
+            DebugLog.Write("[VOICE] local speech model ready");
+            await Dispatcher.InvokeAsync(() =>
+                _trayIconManager?.ShowNotification("Clicky", "Voice is ready: hold Ctrl+Alt and talk."));
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[VOICE] local speech model download failed", ex);
+        }
+    }
+
+    private ISpeechSynthesizer BuildTtsClient()
+    {
+        var outputDeviceId = _settingsStore!.SpeakerDeviceId;
+        switch (SpeechOutputEngine)
+        {
+            case SpeechServices.ElevenLabs:
+                var key = _secretsStore!.Read(SecretsStore.ElevenLabsApiKey) ?? "";
+                return new ElevenLabsTtsClient(key, _settingsStore.ElevenLabsVoiceId, outputDeviceId);
+            case SpeechServices.WindowsVoice:
+                try
+                {
+                    return new WindowsSpeechSynthesizer(outputDeviceId, Environment.GetEnvironmentVariable("CLICKY_WINDOWS_VOICE"));
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write("[VOICE] Windows speech synthesis unavailable", ex);
+                    return new NullSpeechSynthesizer();
+                }
+            default:
+                return new NullSpeechSynthesizer();
+        }
     }
 
     /// <summary>

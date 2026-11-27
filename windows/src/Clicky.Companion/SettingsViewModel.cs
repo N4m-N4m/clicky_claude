@@ -37,6 +37,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string _selectedMicrophoneDeviceId = AudioDevices.DefaultDeviceId;
     private string _selectedSpeakerDeviceId = AudioDevices.DefaultDeviceId;
     private bool _gamerModeEnabled;
+    private string _speechInput = SpeechServices.Auto;
+    private string _speechOutput = SpeechServices.Auto;
 
     // True when the field shows the saved placeholder instead of the real key.
     private bool _anthropicKeyIsSaved;
@@ -137,6 +139,33 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             if (_gamerModeEnabled == value) return;
             _gamerModeEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    // -- Speech engines --
+
+    public static IReadOnlyList<ProviderChoice> SpeechInputChoices => SpeechServices.InputChoices;
+    public static IReadOnlyList<ProviderChoice> SpeechOutputChoices => SpeechServices.OutputChoices;
+
+    public string SelectedSpeechInput
+    {
+        get => _speechInput;
+        set
+        {
+            if (_speechInput == value) return;
+            _speechInput = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string SelectedSpeechOutput
+    {
+        get => _speechOutput;
+        set
+        {
+            if (_speechOutput == value) return;
+            _speechOutput = value;
             OnPropertyChanged();
         }
     }
@@ -519,6 +548,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _settingsStore.MicrophoneDeviceId = _selectedMicrophoneDeviceId;
         _settingsStore.SpeakerDeviceId = _selectedSpeakerDeviceId;
         _settingsStore.GamerModeEnabled = _gamerModeEnabled;
+        _settingsStore.SpeechInput = _speechInput;
+        _settingsStore.SpeechOutput = _speechOutput;
 
         SettingsSaved?.Invoke(this, EventArgs.Empty);
     }
@@ -733,6 +764,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _selectedMicrophoneDeviceId = ResolveSavedDeviceId(_settingsStore.MicrophoneDeviceId, MicrophoneDevices);
         _selectedSpeakerDeviceId = ResolveSavedDeviceId(_settingsStore.SpeakerDeviceId, SpeakerDevices);
         _gamerModeEnabled = _settingsStore.GamerModeEnabled;
+        _speechInput = _settingsStore.SpeechInput;
+        _speechOutput = _settingsStore.SpeechOutput;
 
         // Pre-populate saved-key placeholders.
         if (_secretsStore.Exists(SecretsStore.AnthropicApiKey))

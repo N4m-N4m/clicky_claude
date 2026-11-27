@@ -62,6 +62,20 @@ public class SettingsStore
     /// Hides Clicky's idle cursor-following overlay while still allowing
     /// explicit AI pointing/drawing after a voice turn.
     /// </summary>
+    /// <summary>Speech-to-text engine: auto, local, assemblyai or off (see <see cref="SpeechServices"/>).</summary>
+    public string SpeechInput
+    {
+        get { lock (_lock) return _data.SpeechInput; }
+        set { lock (_lock) { _data.SpeechInput = value; Save(); } }
+    }
+
+    /// <summary>Text-to-speech engine: auto, windows, elevenlabs or off.</summary>
+    public string SpeechOutput
+    {
+        get { lock (_lock) return _data.SpeechOutput; }
+        set { lock (_lock) { _data.SpeechOutput = value; Save(); } }
+    }
+
     /// <summary>Claude Code model alias for agent tasks ("opus", "sonnet", "haiku").</summary>
     public string AgentModel
     {
@@ -140,6 +154,12 @@ public class SettingsStore
 
         [JsonPropertyName("agentModel")]
         public string AgentModel { get; set; } = "opus";
+
+        [JsonPropertyName("speechInput")]
+        public string SpeechInput { get; set; } = SpeechServices.Auto;
+
+        [JsonPropertyName("speechOutput")]
+        public string SpeechOutput { get; set; } = SpeechServices.Auto;
 
         [JsonPropertyName("elevenLabsVoiceId")]
         // Default to Adam — one of ElevenLabs' built-in default voices that free

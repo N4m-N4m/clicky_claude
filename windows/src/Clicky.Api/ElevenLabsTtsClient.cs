@@ -10,7 +10,7 @@ namespace Clicky.Api;
 /// Streams TTS audio from ElevenLabs directly via the ElevenLabs API,
 /// mirroring ElevenLabsTTSClient.swift.
 /// </summary>
-public class ElevenLabsTtsClient : IDisposable
+public class ElevenLabsTtsClient : ISpeechSynthesizer
 {
     private static readonly Uri ApiBaseUri = new("https://api.elevenlabs.io");
 
@@ -350,7 +350,7 @@ public class ElevenLabsTtsClient : IDisposable
     /// it holds (or <c>null</c>) so the caller can release the device when
     /// playback finishes — NAudio's WasapiOut does not own its MMDevice.
     /// </summary>
-    private static (IWavePlayer player, MMDevice? device) CreateWavePlayer(string? outputDeviceId)
+    internal static (IWavePlayer player, MMDevice? device) CreateWavePlayer(string? outputDeviceId)
     {
         if (string.IsNullOrWhiteSpace(outputDeviceId))
         {

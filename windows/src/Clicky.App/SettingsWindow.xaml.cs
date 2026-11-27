@@ -16,6 +16,11 @@ public partial class SettingsWindow : Window
     private readonly bool _isFirstRun;
     private bool _savedSuccessfully;
 
+    /// <summary>Design-time only (WpfSnapshot): reads the current stores, saves nothing.</summary>
+    public SettingsWindow() : this(new SettingsViewModel(new SecretsStore(), new SettingsStore()))
+    {
+    }
+
     public SettingsWindow(SettingsViewModel viewModel, bool isFirstRun = false)
     {
         InitializeComponent();
