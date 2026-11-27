@@ -1,3 +1,4 @@
+using System.IO;
 using Clicky.Api;
 
 namespace Clicky.Companion;
@@ -21,6 +22,9 @@ public sealed class AgentTaskRecord
     public List<string> Steps { get; } = new();
     public string? Result { get; internal set; }
     public TimeSpan Duration { get; internal set; }
+
+    /// <summary>The saved Markdown result, once the task has finished.</summary>
+    public string? ResultPath { get; internal set; }
     internal CancellationTokenSource Cancel { get; } = new();
 
     /// <summary>"@research: what's new in .NET 10" style title.</summary>
@@ -127,6 +131,7 @@ public sealed class AgentTaskManager : IDisposable
         }
 
         DebugLog.Write($"[AGENT] end id={task.Id} status={task.Status} steps={task.Steps.Count} duration={task.Duration.TotalSeconds:0.0}s");
+        SaveResult(task);
         _onUi(() =>
         {
             if (Current == task)
@@ -137,6 +142,33 @@ public sealed class AgentTaskManager : IDisposable
             _viewModel.IsAgentRunning = AnyRunning;
         });
         TaskFinished?.Invoke(task);
+    }
+
+    /// <summary>Writes results\yyyy-MM-dd-HHmm-agent-id.md. Never throws.</summary>
+    private void SaveResult(AgentTaskRecord task)
+    {
+        try
+        {
+            Directory.CreateDirectory(_workspace.ResultsDirectory);
+            var name = $"{task.StartedAt:yyyy-MM-dd-HHmm}-{task.Agent ?? "task"}-{task.Id}.md";
+            var body = new System.Text.StringBuilder()
+                .AppendLine($"# {task.Title}")
+                .AppendLine()
+                .AppendLine($"{task.StartedAt:yyyy-MM-dd HH:mm} · {task.Status} · {task.Duration.TotalSeconds:0}s")
+                .AppendLine()
+                .AppendLine(task.Result ?? "");
+            if (task.Steps.Count > 0)
+            {
+                body.AppendLine().AppendLine("## Steps");
+                foreach (var step in task.Steps) body.AppendLine("- " + step);
+            }
+            task.ResultPath = Path.Combine(_workspace.ResultsDirectory, name);
+            File.WriteAllText(task.ResultPath, body.ToString(), new System.Text.UTF8Encoding(false));
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[AGENT] could not save result", ex);
+        }
     }
 
     private void OnEvent(AgentTaskRecord task, AgentTaskEvent evt)

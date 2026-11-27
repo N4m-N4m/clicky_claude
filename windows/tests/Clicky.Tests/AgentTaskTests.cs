@@ -110,6 +110,15 @@ public class AgentTaskTests : IDisposable
         Assert.Equal("@research: what's the weather in Lisbon", vm.LastPromptText);
         Assert.False(vm.IsAgentRunning);
         Assert.Null(vm.AgentProgressText);
+
+        // The result is saved for later reading (scheduled tasks).
+        Assert.NotNull(task.ResultPath);
+        Assert.StartsWith(Path.Combine(_root, "results"), task.ResultPath);
+        Assert.Contains("-research-", Path.GetFileName(task.ResultPath));
+        var saved = File.ReadAllText(task.ResultPath!);
+        Assert.Contains("# @research: what's the weather in Lisbon", saved);
+        Assert.Contains("Sunny, 24°C.", saved);
+        Assert.Contains("- Looking at your screen", saved);
     }
 
     [Fact]

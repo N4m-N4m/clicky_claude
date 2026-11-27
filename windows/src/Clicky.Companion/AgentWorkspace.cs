@@ -27,6 +27,9 @@ public sealed class AgentWorkspace
     public string AgentsDirectory => Path.Combine(Root, ".claude", "agents");
     public string McpConfigPath => Path.Combine(Root, "clicky.mcp.json");
 
+    /// <summary>One Markdown file per finished task, so scheduled results can be read later.</summary>
+    public string ResultsDirectory => Path.Combine(Root, "results");
+
     /// <summary>The Clicky MCP server script, or null when it can't be found.</summary>
     public string? McpScriptPath { get; private set; }
 

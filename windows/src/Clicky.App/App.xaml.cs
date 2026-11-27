@@ -149,6 +149,11 @@ public partial class App : Application
             action => Dispatcher.InvokeAsync(action),
             () => _settingsStore!.AgentModel);
         _agentTasks.TaskFinished += OnAgentTaskFinished;
+        _trayIconManager.TaskResultsRequested += (_, _) =>
+        {
+            Directory.CreateDirectory(_agentWorkspace.ResultsDirectory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_agentWorkspace.ResultsDirectory) { UseShellExecute = true });
+        };
         _trayIconManager.SettingsClicked += OnSettingsClicked;
         _trayIconManager.ModelSelected += OnModelSelected;
         _trayIconManager.OverlayTestRequested += OnOverlayTestRequested;

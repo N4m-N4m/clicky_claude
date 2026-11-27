@@ -65,6 +65,7 @@ public sealed class TrayIconManager : IDisposable
     public event EventHandler? TrayIconClicked;
     public event EventHandler? AskRequested;
     public event EventHandler? StopTasksRequested;
+    public event EventHandler? TaskResultsRequested;
 
     /// <summary>A short notification from the tray icon (task finished, etc.).</summary>
     public void ShowNotification(string title, string message, bool isError = false) =>
@@ -137,6 +138,9 @@ public sealed class TrayIconManager : IDisposable
         var stopTasksItem = new MenuItem { Header = "Stop tasks" };
         stopTasksItem.Click += (_, _) => StopTasksRequested?.Invoke(this, EventArgs.Empty);
         menu.Items.Add(stopTasksItem);
+        var resultsItem = new MenuItem { Header = "Task results" };
+        resultsItem.Click += (_, _) => TaskResultsRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(resultsItem);
         menu.Items.Add(settingsItem);
         menu.Items.Add(_modelSubmenu);
         menu.Items.Add(testOverlayItem);
