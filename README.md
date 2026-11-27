@@ -13,26 +13,18 @@ This is the open-source version of Clicky for those that want to hack on it, bui
 
 | Platform | Status | Details |
 |----------|--------|---------|
-| **Windows** | Shipping | Uses local Codex/ChatGPT sign-in for the LLM, plus bring-your-own speech keys. See [windows/README.md](windows/README.md) |
+| **Windows** | Shipping | Runs on your Claude subscription through Claude Code; typed prompts, agent tasks, free local voice. See [windows/README.md](windows/README.md) |
 | **macOS** | Shipping | Uses a Cloudflare Worker proxy for API keys. See setup below |
 
 ### Windows — quick start
 
-1. Install the [Codex CLI](https://developers.openai.com/codex) and sign in with ChatGPT/Codex.
-2. Enter your AssemblyAI and ElevenLabs keys in Clicky Settings.
-3. Hold **Ctrl+Alt** and talk.
+1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude subscription (`claude`, then `/login`).
+2. Install the .NET SDK (8+) and Python 3.10+ with `pip install mcp`.
+3. Run `.\run.cmd`, keep **Claude (your subscription)** in Settings. No API keys needed.
+4. Hold **Ctrl+Alt** and talk, or press **Ctrl+Alt+Space** and type. Switch the box to **Do** to hand Clicky a task.
 
-Speech keys are encrypted with Windows DPAPI and never leave your machine.
-Clicky's Windows LLM path talks to the local `codex app-server`, so it can use
-your Codex/ChatGPT sign-in instead of an OpenAI API key. See
-[windows/README.md](windows/README.md) for full details, local development, and
-system requirements.
-
-To run locally from source:
-
-```powershell
-.\run.cmd
-```
+Voice runs locally (Whisper + Windows voices) unless you add AssemblyAI / ElevenLabs keys.
+See [windows/README.md](windows/README.md) for agents, scheduled tasks and the MCP tools.
 
 ### macOS — quick start
 

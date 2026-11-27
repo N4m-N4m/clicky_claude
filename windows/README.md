@@ -1,55 +1,123 @@
 # Clicky for Windows
 
-Clicky is an AI buddy that lives in your system tray. Hold a keyboard shortcut,
-talk, and Clicky sees your screen, answers out loud, and can point at things
-with a little blue cursor.
+Clicky is an AI buddy that lives in your system tray. Hold a keyboard shortcut
+and talk, or press **Ctrl+Alt+Space** and type. Clicky sees your screen,
+answers (out loud or as text), points at things with a little blue cursor, and
+can hand bigger jobs to agents that work on your behalf.
 
 ## What You Need
 
-Clicky runs entirely on your machine. Nothing is uploaded to Clicky's servers.
-The Windows LLM path uses your local Codex/ChatGPT sign-in through
-`codex app-server`; speech still uses your own API keys.
+Everything runs on your machine. The AI runs on **your Claude subscription**
+(Pro/Max) through the Claude Code CLI you are already signed in to: no API key.
+Voice works offline with free local engines; cloud voices are optional.
 
-| Service | What it does | Setup |
-|---------|-------------|-------|
-| Codex CLI | Powers the AI through local Codex/ChatGPT sign-in | Install Codex and sign in with ChatGPT/Codex |
-| AssemblyAI | Turns your voice into text in real time | API key required |
-| ElevenLabs | Speaks Clicky's replies out loud | API key required |
+| Part | Default (free, no keys) | Optional |
+|------|------------------------|----------|
+| AI | Claude via Claude Code (`claude` signed in to your subscription) | Codex CLI (ChatGPT sign-in) |
+| Speech to text | Whisper on this PC (`base.en`, downloaded once, ~140 MB) | AssemblyAI key |
+| Voice | Windows built-in voices | ElevenLabs key |
+| Agents' extra tools | Your claude.ai connectors (Gmail, Calendar, Drive…) | Any MCP server in your Claude Code setup |
 
-Clicky Settings currently exposes `OpenAI Codex OAuth` as the only LLM service.
-It does not require an OpenAI API key.
+Make sure `ANTHROPIC_API_KEY` is **not** set in your environment: Claude Code
+would bill that key instead of your subscription (Clicky also removes it from
+the processes it starts).
 
-## Installing
+## Setting Up
 
-1. Install the Codex CLI and run `codex` once to sign in with ChatGPT/Codex.
-2. Download the latest `Setup_Clicky_x.x.x.exe` from Releases.
-3. Run the installer.
-4. Enter your AssemblyAI and ElevenLabs API keys in Clicky Settings.
-5. Grant microphone and screen capture permissions when prompted.
-6. Hold **Ctrl+Alt** and talk.
+1. Install [Claude Code](https://claude.com/claude-code), run `claude`, then
+   `/login` with your Claude account. Check with `claude -p "hi"`.
+2. Install the .NET SDK (8 or newer; the app rolls forward to 9/10) and
+   Python 3.10+ with `pip install mcp` (for Clicky's agent tools).
+3. Run `.\run.cmd` from the repository root (or build, see below).
+4. In the first-run Settings, keep **Claude (your subscription)**. Keys are
+   optional: leave them empty to use the free local engines.
+5. Hold **Ctrl+Alt** and talk, or press **Ctrl+Alt+Space** and type.
 
-Your speech API keys are encrypted with your Windows account credentials
-(DPAPI) and stored only on your PC.
+Claude Code's sign-in expires every few weeks; when Claude Code warns you,
+run `claude auth login`. For scheduled tasks that must keep working
+unattended, create a long-lived token with `claude setup-token` and set it as
+the user environment variable `CLAUDE_CODE_OAUTH_TOKEN`.
 
-## Switching AI Models
+## Using Clicky
 
-Right-click the Clicky tray icon, then use **Model** to switch between Codex
-models available to your signed-in account, including:
+| You want to… | Do this |
+|--------------|---------|
+| Ask about your screen by voice | Hold **Ctrl+Alt**, talk, release |
+| Ask by typing | **Ctrl+Alt+Space** (or tray > **Ask…**), type, Enter. Shift+Enter = new line, Esc = close |
+| Hear a typed answer | Tick **Speak reply** in the prompt box |
+| Hand over a task | Switch the prompt box to **Do**, or say "task …" / "agent …" |
+| Use a saved agent | Type `@research …`, `@daily-brief`, `@inbox-triage`, `@desktop-operator …` |
+| Stop running tasks | Tray > **Stop tasks** |
+| Read past task results | Tray > **Task results** |
+| Switch model | Tray > **Model** (Claude Sonnet/Opus/Haiku, or Codex models) |
 
-- GPT-5.5 (Codex OAuth)
-- GPT-5.4 (Codex OAuth)
-- GPT-5.4 Mini (Codex OAuth)
-- GPT-5.3 Codex
-- GPT-5.3 Codex Spark
+The prompt box is excluded from screen capture, so Clicky sees the app behind it.
 
-The switch takes effect immediately.
+### Agent tasks
+
+A task runs in its own `claude -p` process on your subscription, in
+`%APPDATA%\Clicky\agent` with:
+
+- **Clicky's tools** (MCP server `hermes-clicky-plugin/clicky_mcp.py`): `look`
+  (screenshot), `point` (blue cursor), `act` (click, type, keys, open apps/URLs,
+  focus windows).
+- Web search/fetch and file reading without asking.
+- Anything else (shell commands, editing files…) asks you first in Clicky's
+  **Allow / Deny** window.
+- Every desktop action asks you too (permission tier `CLICKY_PERMISSION_TIER`,
+  default `confirmBeforeAction`). Passwords, payments, purchases and deleting
+  are always blocked.
+
+Edit `%APPDATA%\Clicky\agent\CLAUDE.md` to change how all agents behave, and
+add your own agents as `%APPDATA%\Clicky\agent\.claude\agents\<name>.md`
+(Claude Code subagent format). Agent tasks use Opus by default
+(`agentModel` in `%APPDATA%\Clicky\settings.json`).
+
+### Scheduled tasks
+
+```powershell
+windows\scripts\schedule-clicky-task.ps1 -Name "Morning brief" -Task "@daily-brief" -At 07:45 -Weekdays
+windows\scripts\schedule-clicky-task.ps1 -List
+windows\scripts\schedule-clicky-task.ps1 -Remove -Name "Morning brief"
+```
+
+A scheduled task runs `Clicky.App.exe --task "…"`: the running Clicky picks it
+up (or starts), notifies you when it is done and saves the result under
+`%APPDATA%\Clicky\agent\results`.
+
+### Driving Clicky from other tools
+
+| Command | Effect |
+|---------|--------|
+| `Clicky.App.exe --ask` | Open the prompt box |
+| `Clicky.App.exe --prompt "text" [--speak]` | Ask without stealing focus |
+| `Clicky.App.exe --task "text"` | Start an agent task |
+
+These talk to the running Clicky over a named pipe that only your Windows user
+can open.
+
+### Clicky's tools in your own Claude Code sessions
+
+```powershell
+claude mcp add clicky -- python G:\path\to\repo\hermes-clicky-plugin\clicky_mcp.py
+```
+
+Confirmations still appear in Clicky, so keep Clicky running.
+
+## Privacy
+
+- Analytics are off unless `CLICKY_ANALYTICS=1`; update checks are off unless
+  `CLICKY_APPCAST_URL` is set.
+- Screenshots go only to Claude (through Claude Code). Local speech never leaves
+  the PC. Cloud keys, if you add them, are encrypted with Windows DPAPI.
 
 ## System Requirements
 
-- Windows 10 version 1903 or later (Windows 11 recommended)
-- .NET 8 Runtime for installed builds, or .NET 8 SDK for local development
-- Codex CLI available on `PATH`
-- A working microphone
+- Windows 10 version 2004 or later (Windows 11 recommended)
+- .NET 8 or newer (runtime for builds, SDK for development)
+- Claude Code (`claude`) on `PATH`, signed in
+- Python 3.10+ with the `mcp` package, for agent tools
+- A microphone, for voice
 
 ## About the `worker/` Directory
 
@@ -62,8 +130,8 @@ ElevenLabs for speech.
 
 ### Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Codex CLI](https://developers.openai.com/codex), signed in with ChatGPT/Codex
+- [.NET SDK](https://dotnet.microsoft.com/download) 8 or newer
+- [Claude Code](https://claude.com/claude-code), signed in to your Claude subscription
 - Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php) for building the installer
 
 ### Run Locally
@@ -85,7 +153,11 @@ dotnet run --project windows\src\Clicky.App\Clicky.App.csproj -c Release
 ```powershell
 dotnet build windows\Clicky.sln
 dotnet test windows\Clicky.sln
+python -m unittest discover -s hermes-clicky-plugin/tests
 ```
+
+Opt-in live tests (they use your subscription / download the speech model):
+`CLICKY_LIVE_CLAUDE=1` and `CLICKY_LIVE_SPEECH=1` before `dotnet test`.
 
 ### Publish a Local Single-File Build
 
@@ -113,7 +185,8 @@ windows/
     Clicky.Capture/      # Multi-monitor screenshot capture
     Clicky.Hotkey/       # Global keyboard hook (Ctrl+Alt chord)
     Clicky.Overlay/      # Transparent click-through cursor overlay
-    Clicky.Api/          # Codex app-server, AssemblyAI, ElevenLabs clients
+    Clicky.Api/          # Claude Code (chat + agent tasks), Codex, speech engines
+    Clicky.Bridge/       # JSON-RPC desktop bridge (observe, point, act) for agents
     Clicky.Pointing/     # Pointing parser and evaluation helpers
   tests/
     Clicky.Tests/
