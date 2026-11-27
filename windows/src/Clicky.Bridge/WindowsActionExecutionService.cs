@@ -8,12 +8,13 @@ public interface IWindowsActionExecutor
     Task<Dictionary<string, object?>> HotkeyAsync(ActionProposal proposal, CancellationToken cancellationToken);
     Task<Dictionary<string, object?>> OpenApplicationAsync(ActionProposal proposal, CancellationToken cancellationToken);
     Task<Dictionary<string, object?>> FocusWindowAsync(ActionProposal proposal, CancellationToken cancellationToken);
+    Task<Dictionary<string, object?>> OpenUrlAsync(ActionProposal proposal, CancellationToken cancellationToken);
 }
 
 public sealed class WindowsActionExecutionService
 {
     private const string ProtocolVersion = "clicky.hermes.v1";
-    private static readonly HashSet<string> SupportedActions = ["click", "doubleClick", "typeText", "hotkey", "openApplication", "focusWindow"];
+    private static readonly HashSet<string> SupportedActions = ["click", "doubleClick", "typeText", "hotkey", "openApplication", "openUrl", "focusWindow"];
     private readonly IWindowsActionExecutor _executor;
 
     public WindowsActionExecutionService(IWindowsActionExecutor executor)
@@ -46,6 +47,7 @@ public sealed class WindowsActionExecutionService
                 "hotkey" => await _executor.HotkeyAsync(proposal, cancellationToken).ConfigureAwait(false),
                 "openApplication" => await _executor.OpenApplicationAsync(proposal, cancellationToken).ConfigureAwait(false),
                 "focusWindow" => await _executor.FocusWindowAsync(proposal, cancellationToken).ConfigureAwait(false),
+                "openUrl" => await _executor.OpenUrlAsync(proposal, cancellationToken).ConfigureAwait(false),
                 _ => throw new InvalidOperationException("unsupported action type"),
             };
 

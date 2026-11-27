@@ -22,6 +22,31 @@ public sealed class WindowsActionExecutionServiceTests
     }
 
     [Fact]
+    public async Task ExecuteAction_RoutesOpenUrlToExecutor()
+    {
+        var executor = new RecordingWindowsActionExecutor();
+        var service = new WindowsActionExecutionService(executor);
+
+        var result = await service.ExecuteActionAsync(new WindowsActionExecutionRequest(
+            Proposal: Proposal("p-1", "openUrl"),
+            PermissionDecision: Permission("openUrl", "allow"),
+            SafetyDecision: Safety("p-1", "openUrl", "allow", true),
+            ConfirmationResponse: null));
+
+        Assert.True(result.Ok);
+        Assert.Equal(new[] { "openUrl" }, executor.Calls);
+    }
+
+    [Fact]
+    public async Task OpenUrl_RefusesNonHttpsSchemes()
+    {
+        var executor = new WindowsActionExecutor();
+        var proposal = Proposal("p-1", "openUrl") with { Url = "file:///C:/Windows/System32/calc.exe" };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => executor.OpenUrlAsync(proposal, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task ExecuteAction_RefusesBlockedSafetyDecision()
     {
         var executor = new RecordingWindowsActionExecutor();
@@ -172,6 +197,12 @@ public sealed class WindowsActionExecutionServiceTests
         {
             Calls.Add("focusWindow");
             return Task.FromResult(new Dictionary<string, object?> { ["method"] = "focusWindow" });
+        }
+
+        public Task<Dictionary<string, object?>> OpenUrlAsync(ActionProposal proposal, CancellationToken cancellationToken)
+        {
+            Calls.Add("openUrl");
+            return Task.FromResult(new Dictionary<string, object?> { ["method"] = "openUrl" });
         }
     }
 }

@@ -1,0 +1,154 @@
+import importlib.util
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_plugin_package():
+    spec = importlib.util.spec_from_file_location(
+        "hermes_clicky_plugin_mcp_tests",
+        ROOT / "__init__.py",
+        submodule_search_locations=[str(ROOT)],
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+plugin = load_plugin_package()
+mcp_server = importlib.import_module(plugin.__name__ + ".mcp_server")
+
+
+class FakeBridge:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, method, params):
+        self.calls.append((method, params))
+        if method == "clicky.observeScreen":
+            return {
+                "ok": True,
+                "displays": [
+                    {"id": "d1", "isCursorScreen": False},
+                    {"id": "d2", "isCursorScreen": True},
+                ],
+                "images": [{"displayId": "d2", "width": 1920, "height": 1080, "mime": "image/jpeg", "data": "QUJD"}],
+            }
+        if method == "clicky.pointToTarget":
+            return {"ok": True, "physical": {"x": 2500, "y": 300, "displayId": "d2"}}
+        if method == "clicky.executeAction":
+            return {"ok": True, "status": "executed"}
+        raise AssertionError(method)
+
+    def methods(self):
+        return [m for m, _ in self.calls]
+
+
+class FakeUser:
+    def __init__(self, allow):
+        self.allow = allow
+        self.asked = []
+
+    def __call__(self, action, detail):
+        self.asked.append((action, detail))
+        return (self.allow, "allowed" if self.allow else "denied by the user")
+
+
+class ClickyMcpTests(unittest.TestCase):
+    def setUp(self):
+        # Backstop: if anything bypasses the fake bridge, it hits a command
+        # that always fails instead of the real input-executing bridge.
+        self.env = mock.patch.dict(os.environ, {
+            "CLICKY_PERMISSION_TIER": "confirmBeforeAction",
+            "CLICKY_BRIDGE_COMMAND": "exit 3",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_look_numbers_screens_by_display_order_and_returns_images(self):
+        bridge = FakeBridge()
+        text, images = mcp_server.ClickyMcp(bridge, FakeUser(True)).look()
+        self.assertIn("screen 2 (cursor is here): 1920x1080", text)
+        self.assertEqual(images, [("QUJD", "image/jpeg")])
+        self.assertEqual(bridge.calls[0][1]["imageMode"], "base64")
+        self.assertTrue(bridge.calls[0][1]["includeCursorScreenOnly"])
+
+    def test_point_sends_agent_coordinates_as_pointing_response(self):
+        bridge = FakeBridge()
+        result = mcp_server.ClickyMcp(bridge, FakeUser(True)).point(100, 200, screen=2, label="save")
+        self.assertIn("pointed at save", result)
+        params = bridge.calls[0][1]
+        intent = json.loads(params["pointingResponse"])["pointIntent"]
+        self.assertEqual((intent["x"], intent["y"], intent["screen"]), (100, 200, 2))
+        self.assertTrue(params["renderOverlay"])
+
+    def test_click_shows_cursor_asks_user_then_executes_at_physical_point(self):
+        bridge = FakeBridge()
+        user = FakeUser(True)
+        result = mcp_server.ClickyMcp(bridge, user).act("click", target="Save", x=100, y=200, screen=2, reason="save the file")
+        self.assertTrue(result.startswith("done"), result)
+        self.assertEqual(bridge.methods(), ["clicky.pointToTarget", "clicky.executeAction"])
+        self.assertEqual(user.asked[0][0], "Click “Save” at the blue cursor")
+        proposal = bridge.calls[1][1]["proposal"]
+        self.assertEqual(proposal["coordinates"], {"x": 2500, "y": 300, "displayId": "d2"})
+        self.assertTrue(proposal["requiresConfirmation"])
+        self.assertTrue(bridge.calls[1][1]["confirmationResponse"]["approved"])
+
+    def test_denied_action_never_reaches_executor(self):
+        bridge = FakeBridge()
+        result = mcp_server.ClickyMcp(bridge, FakeUser(False)).act("typeText", text="hello", reason="greet")
+        self.assertIn("not executed", result)
+        self.assertNotIn("clicky.executeAction", bridge.methods())
+
+    def test_credentials_are_blocked_without_asking(self):
+        bridge = FakeBridge()
+        user = FakeUser(True)
+        result = mcp_server.ClickyMcp(bridge, user).act("typeText", text="my password is hunter2")
+        self.assertIn("blocked", result)
+        self.assertEqual(user.asked, [])
+        self.assertNotIn("clicky.executeAction", bridge.methods())
+
+    def test_purchase_is_blocked(self):
+        bridge = FakeBridge()
+        result = mcp_server.ClickyMcp(bridge, FakeUser(True)).act("click", target="Place order", x=1, y=1)
+        self.assertIn("blocked", result)
+        self.assertNotIn("clicky.executeAction", bridge.methods())
+
+    def test_observe_tier_blocks_every_action(self):
+        with mock.patch.dict(os.environ, {"CLICKY_PERMISSION_TIER": "observe"}):
+            bridge = FakeBridge()
+            result = mcp_server.ClickyMcp(bridge, FakeUser(True)).act("openApplication", target="notepad")
+        self.assertIn("blocked", result)
+        self.assertNotIn("clicky.executeAction", bridge.methods())
+
+    def test_open_url_is_allowed_through_confirmation(self):
+        bridge = FakeBridge()
+        result = mcp_server.ClickyMcp(bridge, FakeUser(True)).act("openUrl", url="https://example.com", reason="docs")
+        self.assertTrue(result.startswith("done"), result)
+
+    def test_unknown_action_is_rejected(self):
+        result = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True)).act("rm_rf")
+        self.assertIn("unsupported action", result)
+
+    def test_approve_returns_claude_code_permission_json(self):
+        allowed = json.loads(mcp_server.ClickyMcp(FakeBridge(), FakeUser(True)).approve("Bash", {"command": "ls"}))
+        self.assertEqual(allowed, {"behavior": "allow", "updatedInput": {"command": "ls"}})
+        user = FakeUser(False)
+        denied = json.loads(mcp_server.ClickyMcp(FakeBridge(), user).approve("Write", {"file_path": "C:/x.txt"}))
+        self.assertEqual(denied["behavior"], "deny")
+        self.assertEqual(user.asked[0][0], "Write C:/x.txt")
+
+    def test_ask_user_denies_when_clicky_is_not_running(self):
+        allowed, message = mcp_server.ask_user_via_clicky("x", "y", pipe=r"\\.\pipe\clicky-test-nobody-home")
+        self.assertFalse(allowed)
+        self.assertIn("not running", message)
+
+
+if __name__ == "__main__":
+    unittest.main()

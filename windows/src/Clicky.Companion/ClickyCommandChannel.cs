@@ -10,7 +10,8 @@ namespace Clicky.Companion;
 public sealed record ClickyCommand(
     [property: JsonPropertyName("command")] string Command,
     [property: JsonPropertyName("text")] string? Text = null,
-    [property: JsonPropertyName("speak")] bool Speak = false);
+    [property: JsonPropertyName("speak")] bool Speak = false,
+    [property: JsonPropertyName("detail")] string? Detail = null);
 
 /// <summary>
 /// A local named pipe the running Clicky listens on, so a second launch
@@ -26,6 +27,13 @@ public sealed class ClickyCommandChannel : IDisposable
     public const string Ask = "ask";
     public const string Prompt = "prompt";
     public const string Task = "task";
+
+    /// <summary>
+    /// Ask the user to allow an action (Text = what, Detail = who/why). The
+    /// reply is ok only when the user pressed Allow. Used by the Clicky MCP
+    /// server before any desktop action, and by agent tool approvals.
+    /// </summary>
+    public const string Confirm = "confirm";
 
     private readonly string _pipeName;
     private readonly Func<ClickyCommand, Task<string?>> _handle;
@@ -47,9 +55,10 @@ public sealed class ClickyCommandChannel : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            NamedPipeServerStream? server = null;
             try
             {
-                using var server = new NamedPipeServerStream(
+                server = new NamedPipeServerStream(
                     _pipeName,
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
@@ -57,6 +66,34 @@ public sealed class ClickyCommandChannel : IDisposable
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
+                // Serve each connection on its own task: a confirmation can wait
+                // minutes for the user and must not block other commands.
+                var connected = server;
+                server = null;
+                _ = System.Threading.Tasks.Task.Run(() => ServeAsync(connected, ct), CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write("[CMD] command pipe error", ex);
+                await System.Threading.Tasks.Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                server?.Dispose();
+            }
+        }
+    }
+
+    private async Task ServeAsync(NamedPipeServerStream server, CancellationToken ct)
+    {
+        using (server)
+        {
+            try
+            {
                 using var reader = new StreamReader(server, new UTF8Encoding(false), leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
 
@@ -76,14 +113,9 @@ public sealed class ClickyCommandChannel : IDisposable
 
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new { ok = error is null, error })).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {
-                break;
-            }
-            catch (Exception ex)
-            {
-                DebugLog.Write("[CMD] command pipe error", ex);
-                await System.Threading.Tasks.Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+                // Client went away or Clicky is shutting down.
             }
         }
     }

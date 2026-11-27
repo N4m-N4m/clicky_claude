@@ -71,6 +71,23 @@ public sealed class WindowsActionExecutor : IWindowsActionExecutor
         });
     }
 
+    /// <summary>Opens an https URL in the default browser. Other schemes are refused.</summary>
+    public Task<Dictionary<string, object?>> OpenUrlAsync(ActionProposal proposal, CancellationToken cancellationToken)
+    {
+        EnsureWindows();
+        cancellationToken.ThrowIfCancellationRequested();
+        var url = proposal.Url ?? proposal.TargetLabel;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("openUrl requires an https URL");
+
+        using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        return Task.FromResult(new Dictionary<string, object?>
+        {
+            ["method"] = "openUrl",
+            ["host"] = uri.Host,
+        });
+    }
+
     public Task<Dictionary<string, object?>> FocusWindowAsync(ActionProposal proposal, CancellationToken cancellationToken)
     {
         EnsureWindows();

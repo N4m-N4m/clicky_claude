@@ -22,7 +22,8 @@ public sealed record ActionProposal(
     [property: JsonPropertyName("hotkey")] IReadOnlyList<string>? Hotkey = null,
     [property: JsonPropertyName("application")] string? Application = null,
     [property: JsonPropertyName("waitCondition")] string? WaitCondition = null,
-    [property: JsonPropertyName("blockedReason")] string? BlockedReason = null);
+    [property: JsonPropertyName("blockedReason")] string? BlockedReason = null,
+    [property: JsonPropertyName("url")] string? Url = null);
 
 public sealed record PermissionDecision(
     [property: JsonPropertyName("decision")] string Decision,

@@ -188,7 +188,9 @@ public sealed class EnvironmentPointingTurnProvider : IWindowsPointingTurnProvid
                 false));
         }
 
-        var response = Environment.GetEnvironmentVariable("CLICKY_BRIDGE_POINTING_RESPONSE");
+        var response = !string.IsNullOrWhiteSpace(request.PointingResponse)
+            ? request.PointingResponse
+            : Environment.GetEnvironmentVariable("CLICKY_BRIDGE_POINTING_RESPONSE");
         if (string.IsNullOrWhiteSpace(response))
         {
             throw new BridgeProtocolException(new BridgeProtocolError(

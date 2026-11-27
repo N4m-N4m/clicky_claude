@@ -44,4 +44,26 @@ public class ClickyCommandChannelTests
         var error = await ClickyCommandChannel.SendAsync(new ClickyCommand("ask"), "ClickyTest-none-" + Guid.NewGuid(), timeoutMs: 200);
         Assert.Equal("Clicky is not running", error);
     }
+
+    [Fact]
+    public async Task PendingConfirm_DoesNotBlockOtherCommands()
+    {
+        var pipe = "ClickyTest-" + Guid.NewGuid().ToString("N");
+        var release = new TaskCompletionSource();
+        using var channel = new ClickyCommandChannel(async c =>
+        {
+            if (c.Command == "confirm") await release.Task;
+            return null;
+        }, pipe);
+        channel.Start();
+
+        var confirm = ClickyCommandChannel.SendAsync(new ClickyCommand("confirm", "type hello"), pipe);
+        await Task.Delay(100);
+        var ask = await ClickyCommandChannel.SendAsync(new ClickyCommand("ask"), pipe).WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Null(ask);
+        Assert.False(confirm.IsCompleted);
+        release.SetResult();
+        Assert.Null(await confirm.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
 }

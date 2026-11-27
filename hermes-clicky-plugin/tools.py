@@ -203,7 +203,9 @@ def execute_clicky_action(args: dict, **kwargs) -> str:
             "forwardToExecutor": True,
             "safetyDecision": {"decision": "allow", "forwardToExecutor": True},
         }
-    result = _bridge_or_error("clicky.executeAction", params)
+    # callers that own their bridge (the MCP server, tests) pass bridge_call
+    bridge_call = kwargs.get("bridge_call")
+    result = bridge_call("clicky.executeAction", params) if bridge_call else _bridge_or_error("clicky.executeAction", params)
     _record_action_execution(args, proposal, result)
     _attach_post_action_verification(args, proposal, result)
     return _json(result)

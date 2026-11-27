@@ -20,6 +20,7 @@ ACTION_TYPES = [
     "hotkey",
     "openApplication",
     "focusWindow",
+    "openUrl",
     "waitForScreenChange",
     "stop",
 ]

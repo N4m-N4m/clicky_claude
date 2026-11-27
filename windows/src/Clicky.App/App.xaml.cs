@@ -248,9 +248,12 @@ public partial class App : Application
     }
 
     /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
-    private Task<string?> HandleCommandAsync(ClickyCommand command)
+    private async Task<string?> HandleCommandAsync(ClickyCommand command)
     {
-        return Dispatcher.InvokeAsync<string?>(() =>
+        if (command.Command == ClickyCommandChannel.Confirm)
+            return await ConfirmActionAsync(command).ConfigureAwait(false);
+
+        return await Dispatcher.InvokeAsync<string?>(() =>
         {
             DebugLog.Write($"[CMD] {command.Command} chars={command.Text?.Length ?? 0}");
             switch (command.Command)
@@ -265,7 +268,24 @@ public partial class App : Application
                 default:
                     return $"unknown command '{command.Command}'";
             }
-        }).Task;
+        }).Task.ConfigureAwait(false);
+    }
+
+    /// <summary>Shows the Allow/Deny window; returns null when allowed, otherwise the reason.</summary>
+    private async Task<string?> ConfirmActionAsync(ClickyCommand command)
+    {
+        if (string.IsNullOrWhiteSpace(command.Text))
+            return "nothing to confirm";
+
+        var decision = await Dispatcher.InvokeAsync(() =>
+        {
+            var window = new ConfirmActionWindow(command.Text!, command.Detail, TimeSpan.FromMinutes(2));
+            window.Show();
+            return window.Decision;
+        }).Task.Unwrap().ConfigureAwait(false);
+
+        DebugLog.Write($"[CMD] confirm decision={(decision ? "allowed" : "denied")}");
+        return decision ? null : "denied by the user";
     }
 
     /// <summary>Opens the typed-prompt box (Ctrl+Alt+Space or tray "Ask…").</summary>

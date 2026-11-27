@@ -8,6 +8,24 @@ namespace Clicky.Tests;
 public sealed class WindowsPointToTargetServiceTests
 {
     [Fact]
+    public async Task PointToTarget_UsesPointingResponseFromRequest_WhenAgentSuppliesIt()
+    {
+        var service = new WindowsPointToTargetService(
+            FakeCaptureProvider.WithCursorScreen(),
+            new EnvironmentPointingTurnProvider(),
+            new RecordingOverlayRenderer());
+
+        var response = await service.PointToTargetAsync(new PointToTargetRequest(
+            Target: "settings tab",
+            RenderOverlay: false,
+            PointingResponse: """{"spokenText":"","pointIntent":{"kind":"point","x":480,"y":270,"screen":1,"label":"Settings","confidence":"high"}}"""));
+
+        Assert.True(response.Ok);
+        Assert.Equal("Settings", response.Label);
+        Assert.Equal(0.5, response.Normalized!.X);
+    }
+
+    [Fact]
     public async Task PointToTarget_UsesStructuredPointIntentAndReturnsProtocolCoordinates()
     {
         var renderer = new RecordingOverlayRenderer();

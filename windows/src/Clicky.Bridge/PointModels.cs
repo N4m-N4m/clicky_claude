@@ -7,7 +7,11 @@ public sealed record PointToTargetRequest(
     string? Task = null,
     string? ScreenId = null,
     bool RenderOverlay = true,
-    bool UseRedesignedPointingProtocol = true);
+    bool UseRedesignedPointingProtocol = true,
+    // The calling agent's own structured pointing answer (the same JSON the
+    // model returns in the redesigned protocol). Lets an agent that already
+    // looked at the screen place the pointer without a canned env response.
+    string? PointingResponse = null);
 
 public sealed record PointToTargetResponse(
     [property: JsonPropertyName("protocolVersion")] string ProtocolVersion,

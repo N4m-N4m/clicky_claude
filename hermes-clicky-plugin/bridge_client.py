@@ -48,9 +48,12 @@ class BridgeConfig:
 
 def _default_bridge_command() -> str | None:
     """return a repo-local bridge command when it is safe to infer one."""
+    # Windows is deliberately not inferred here: the Windows bridge executes
+    # real input, so only an explicit CLICKY_BRIDGE_COMMAND (set by the user or
+    # by clicky_mcp.py, the MCP entry point) may reach it.
+    plugin_root = Path(__file__).resolve().parent
     if platform.system() != "Darwin":
         return None
-    plugin_root = Path(__file__).resolve().parent
     candidate = plugin_root.parent / "mac" / "hermes-clicky-bridge" / "clicky_macos_bridge.py"
     if not candidate.exists():
         return None
@@ -81,6 +84,7 @@ class ClickyBridgeClient:
                 self.config.command,
                 input=json.dumps(request) + "\n",
                 text=True,
+                encoding="utf-8",
                 shell=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
