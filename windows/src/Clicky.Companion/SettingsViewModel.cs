@@ -457,15 +457,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         else
             ZaiKeyError = null;
 
-        if (!HasKey(_assemblyAiApiKey, _assemblyAiKeyIsSaved))
-            AssemblyAiKeyError = "Required";
-        else
-            AssemblyAiKeyError = null;
-
-        if (!HasKey(_elevenLabsApiKey, _elevenLabsKeyIsSaved))
-            ElevenLabsKeyError = "Required";
-        else
-            ElevenLabsKeyError = null;
+        // Voice keys are optional: without AssemblyAI Clicky takes typed prompts
+        // only, without ElevenLabs it answers in text.
+        AssemblyAiKeyError = null;
+        ElevenLabsKeyError = null;
     }
 
     // -- Save enablement --
@@ -486,10 +481,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 _ => true, // claude-code and codex sign in through their own CLI
             };
 
-            bool hasAudioKeys = HasKey(_assemblyAiApiKey, _assemblyAiKeyIsSaved)
-                             && HasKey(_elevenLabsApiKey, _elevenLabsKeyIsSaved);
-
-            return hasLlmKey && hasAudioKeys;
+            return hasLlmKey;
         }
     }
 

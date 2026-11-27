@@ -28,7 +28,7 @@ public partial class SettingsWindow : Window
 
         if (isFirstRun)
         {
-            HeaderText.Text = "Welcome to Clicky \u2014 let\u2019s set up your API keys";
+            HeaderText.Text = "Welcome to Clicky";
         }
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;

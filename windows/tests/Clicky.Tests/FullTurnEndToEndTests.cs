@@ -422,6 +422,88 @@ public sealed class FullTurnEndToEndTests
     }
 
     [Fact]
+    public async Task TypedPrompt_Silent_TakesFreshScreenshot_ShowsTextReply_AndSpeaksNothing()
+    {
+        var llm = new FakeLlmClient("that's the save button. ", "[POINT:200,120:save]");
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var captureCount = 0;
+        var harness = CreateHarness(vm, llm, tts, (_, _, _) =>
+        {
+            captureCount++;
+            return Task.FromResult(new List<CapturedScreen> { CreateScreen() });
+        });
+
+        harness.Manager.SubmitTypedPrompt("  where is save?  ", speak: false);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, captureCount);
+        Assert.Single(llm.Screens);
+        Assert.StartsWith("where is save?", llm.UserText);
+        Assert.Contains("typed this", llm.UserText);
+        Assert.Empty(tts.Spoken);
+        Assert.Equal("that's the save button.", vm.ResponseText);
+        Assert.Equal("where is save?", vm.LastPromptText);
+        Assert.Equal(VoiceState.Idle, vm.VoiceState);
+        // History keeps what the user typed, without the typed-turn note.
+        Assert.Equal("where is save?", harness.Manager.ConversationHistory.Single().UserText);
+
+        harness.Shutdown();
+    }
+
+    [Fact]
+    public async Task TypedPrompt_Spoken_UsesTts_AndSendsPlainText()
+    {
+        var llm = new FakeLlmClient("hello there. [POINT:none]");
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var harness = CreateHarness(vm, llm, tts);
+
+        harness.Manager.SubmitTypedPrompt("say hi", speak: true);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("say hi", llm.UserText);
+        Assert.Equal("hello there.", tts.Spoken.Single());
+        Assert.Equal("hello there.", vm.ResponseText);
+
+        harness.Shutdown();
+    }
+
+    [Fact]
+    public async Task TypedPrompt_WithoutSpeechService_NeverSpeaks()
+    {
+        var llm = new FakeLlmClient("hello there. [POINT:none]");
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var harness = CreateHarness(vm, llm, tts, speechOutputAvailable: false);
+
+        harness.Manager.SubmitTypedPrompt("say hi", speak: true);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Empty(tts.Spoken);
+        Assert.Equal("hello there.", vm.ResponseText);
+
+        harness.Shutdown();
+    }
+
+    [Fact]
+    public async Task TypedPrompt_StructuredProtocol_ShowsSpokenTextFromJson()
+    {
+        var llm = new FakeLlmClient("""{"spokenText":"the menu is top left.","pointIntent":{"kind":"none","reason":"none"}}""");
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var harness = CreateHarness(vm, llm, tts, useRedesignedPointingProtocol: true);
+
+        harness.Manager.SubmitTypedPrompt("where's the menu", speak: false);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("the menu is top left.", vm.ResponseText);
+        Assert.Empty(tts.Spoken);
+
+        harness.Shutdown();
+    }
+
+    [Fact]
     public async Task ProviderTimingDiagnostics_RunsTextImageAndTtsProbesWithFakes()
     {
         var llm = new FakeLlmClient("diagnostic response. [POINT:none]");
@@ -454,7 +536,8 @@ public sealed class FullTurnEndToEndTests
         Func<IReadOnlyList<IntPtr>?, CancellationToken, bool, Task<List<CapturedScreen>>>? captureScreensAsync = null,
         Action<System.Windows.Point, Rectangle, string>? overlayFlyTo = null,
         Func<Task>? prepareForCaptureAsync = null,
-        bool useRedesignedPointingProtocol = false)
+        bool useRedesignedPointingProtocol = false,
+        bool speechOutputAvailable = true)
     {
         var dispatcher = StartDispatcher();
         var hook = new GlobalPushToTalkHook(PushToTalkShortcut.ControlAlt);
@@ -469,7 +552,8 @@ public sealed class FullTurnEndToEndTests
             captureScreensAsync: captureScreensAsync ?? ((_, _, _) => Task.FromResult(new List<CapturedScreen> { CreateScreen() })),
             overlayFlyTo: overlayFlyTo,
             prepareForCaptureAsync: prepareForCaptureAsync,
-            useRedesignedPointingProtocol: useRedesignedPointingProtocol);
+            useRedesignedPointingProtocol: useRedesignedPointingProtocol,
+            speechOutputAvailable: speechOutputAvailable);
 
         return new Harness(manager, dispatcher);
     }

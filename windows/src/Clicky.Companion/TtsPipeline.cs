@@ -16,10 +16,13 @@ internal sealed class TtsPipeline : IAsyncDisposable
     private readonly CancellationTokenSource _pipelineCts;
     private readonly Task _consumerTask;
     private readonly Action<string>? _onSpeakStarted;
+    private readonly bool _enabled;
 
-    public TtsPipeline(ElevenLabsTtsClient ttsClient, CancellationToken externalCt, Action<string>? onSpeakStarted = null)
+    /// <param name="enabled">False makes the pipeline silent: sentences are dropped (typed turns with "speak reply" off, or no speech service set up).</param>
+    public TtsPipeline(ElevenLabsTtsClient ttsClient, CancellationToken externalCt, Action<string>? onSpeakStarted = null, bool enabled = true)
     {
         _ttsClient = ttsClient;
+        _enabled = enabled;
         _onSpeakStarted = onSpeakStarted;
         _sentenceChannel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
         {
@@ -35,6 +38,7 @@ internal sealed class TtsPipeline : IAsyncDisposable
     /// </summary>
     public void Enqueue(string sentence)
     {
+        if (!_enabled) return;
         _sentenceChannel.Writer.TryWrite(sentence);
     }
 

@@ -25,6 +25,7 @@ public sealed class PushToTalkShortcutEngine
     public const int VK_RMENU = 0xA5; // Right Alt
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
+    public const int VK_SPACE = 0x20;
 
     private readonly PushToTalkShortcut _chord;
     private bool _ctrl;
@@ -32,6 +33,7 @@ public sealed class PushToTalkShortcutEngine
     private bool _shift;
     private bool _win;
     private bool _wasPressed;
+    private bool _suppressUntilReleased;
 
     public PushToTalkShortcutEngine(PushToTalkShortcut chord)
     {
@@ -48,6 +50,13 @@ public sealed class PushToTalkShortcutEngine
     /// <param name="isKeyDown">True for WM_KEYDOWN / WM_SYSKEYDOWN, false for WM_KEYUP / WM_SYSKEYUP.</param>
     public ShortcutTransition Process(int virtualKeyCode, bool isKeyDown)
     {
+        if (virtualKeyCode == VK_SPACE && isKeyDown && _wasPressed)
+        {
+            _wasPressed = false;
+            _suppressUntilReleased = true;
+            return ShortcutTransition.TypePromptRequested;
+        }
+
         if (!UpdateModifierState(virtualKeyCode, isKeyDown))
         {
             // Non-modifier keys don't change chord state, but Mac also ignores
@@ -56,6 +65,15 @@ public sealed class PushToTalkShortcutEngine
         }
 
         var nowPressed = IsChordSatisfied();
+
+        if (_suppressUntilReleased)
+        {
+            // After a typed-prompt request, wait until no chord modifier is held
+            // so letting go of Ctrl+Alt does not start a voice recording.
+            if (!_ctrl && !_alt && !_shift && !_win)
+                _suppressUntilReleased = false;
+            return ShortcutTransition.None;
+        }
 
         if (nowPressed && !_wasPressed)
         {
@@ -80,6 +98,7 @@ public sealed class PushToTalkShortcutEngine
     {
         _ctrl = _alt = _shift = _win = false;
         _wasPressed = false;
+        _suppressUntilReleased = false;
     }
 
     private bool UpdateModifierState(int vk, bool down)

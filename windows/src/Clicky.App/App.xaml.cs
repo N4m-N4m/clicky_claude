@@ -28,6 +28,9 @@ public partial class App : Application
     private OverlayWindowManager? _overlayManager;
     private DispatcherTimer? _permissionPollTimer;
     private AutoUpdateService? _autoUpdateService;
+    private PromptBoxWindow? _promptBox;
+    private ClickyCommandChannel? _commandChannel;
+    private ClickyCommand? _startupCommand;
     private SettingsStore? _settingsStore;
     private SecretsStore? _secretsStore;
     private PointingSmokeWindow? _pointingSmokeWindow;
@@ -36,8 +39,21 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Command-line commands (--ask, --prompt "text", --task "text").
+        _startupCommand = ClickyCommandChannel.ParseArgs(e.Args);
+
         // Single-instance guard: if another Clicky is already running, exit immediately.
         _singleInstanceMutex = new Mutex(true, "Global\\ClickyAppSingleInstance", out bool createdNew);
+        if (!createdNew && _startupCommand is not null)
+        {
+            // Hand the command to the running Clicky and quit quietly.
+            var error = ClickyCommandChannel.SendAsync(_startupCommand).GetAwaiter().GetResult();
+            if (error is not null)
+                MessageBox.Show(error, "Clicky", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+
         if (!createdNew)
         {
             MessageBox.Show(
@@ -114,6 +130,7 @@ public partial class App : Application
         // Set up system tray icon with menu and left-click event.
         _trayIconManager = new TrayIconManager();
         _trayIconManager.TrayIconClicked += OnTrayIconClicked;
+        _trayIconManager.AskRequested += (_, _) => ShowPromptBox();
         _trayIconManager.SettingsClicked += OnSettingsClicked;
         _trayIconManager.ModelSelected += OnModelSelected;
         _trayIconManager.OverlayTestRequested += OnOverlayTestRequested;
@@ -161,6 +178,12 @@ public partial class App : Application
 
         // Build and start the CompanionManager with current keys/config.
         BuildAndStartCompanionManager();
+
+        // Listen for commands from other launches, launchers and scheduled jobs.
+        _commandChannel = new ClickyCommandChannel(HandleCommandAsync);
+        _commandChannel.Start();
+        if (_startupCommand is { } startupCommand)
+            Dispatcher.InvokeAsync(() => HandleCommandAsync(startupCommand), DispatcherPriority.ApplicationIdle);
 
         // Set the initial model display name on the ViewModel.
         _companionViewModel!.LlmModelDisplay = GetModelDisplayName(
@@ -210,9 +233,47 @@ public partial class App : Application
             prepareForCaptureAsync: HideClickyUiForCaptureAsync,
             llmProvider: _settingsStore.LlmProvider,
             llmModel: _settingsStore.LlmModel,
-            useRedesignedPointingProtocol: UseRedesignedPointingProtocolByDefault);
+            useRedesignedPointingProtocol: UseRedesignedPointingProtocolByDefault,
+            voiceInputAvailable: HasVoiceInput(_secretsStore!),
+            speechOutputAvailable: HasSpeechOutput(_secretsStore!));
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
+        _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
         _companionManager.Start();
+
+        // The prompt box depends on whether speech is set up, so rebuild it
+        // alongside the manager.
+        _promptBox?.Close();
+        _promptBox = new PromptBoxWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
+        _promptBox.PromptSubmitted += (text, speak) => _companionManager?.SubmitTypedPrompt(text, speak);
+    }
+
+    /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
+    private Task<string?> HandleCommandAsync(ClickyCommand command)
+    {
+        return Dispatcher.InvokeAsync<string?>(() =>
+        {
+            DebugLog.Write($"[CMD] {command.Command} chars={command.Text?.Length ?? 0}");
+            switch (command.Command)
+            {
+                case ClickyCommandChannel.Ask:
+                    ShowPromptBox();
+                    return null;
+                case ClickyCommandChannel.Prompt when !string.IsNullOrWhiteSpace(command.Text):
+                    ShowPromptBox(activate: false);
+                    _promptBox?.SubmitText(command.Text!, command.Speak);
+                    return null;
+                default:
+                    return $"unknown command '{command.Command}'";
+            }
+        }).Task;
+    }
+
+    /// <summary>Opens the typed-prompt box (Ctrl+Alt+Space or tray "Ask…").</summary>
+    private void ShowPromptBox(bool activate = true)
+    {
+        if (_promptBox is null) return;
+        _companionPanel?.Hide();
+        _promptBox.ShowAtCursor(activate);
     }
 
     private async Task HideClickyUiForCaptureAsync()
@@ -331,9 +392,17 @@ public partial class App : Application
     /// </summary>
     internal static bool HasRequiredKeys(SecretsStore secrets, SettingsStore settings)
     {
-        return secrets.Exists(SecretsStore.AssemblyAiApiKey)
-            && secrets.Exists(SecretsStore.ElevenLabsApiKey);
+        // Both AI services sign in through their own local CLI, and the voice
+        // keys are optional (typed prompts and text replies work without them).
+        var provider = LlmProviderCatalog.NormalizeProvider(settings.LlmProvider);
+        return provider is LlmProviderCatalog.ClaudeCode or LlmProviderCatalog.Codex;
     }
+
+    /// <summary>Speech-to-text is set up, so push-to-talk can record.</summary>
+    internal static bool HasVoiceInput(SecretsStore secrets) => secrets.Exists(SecretsStore.AssemblyAiApiKey);
+
+    /// <summary>Text-to-speech is set up, so replies can be spoken.</summary>
+    internal static bool HasSpeechOutput(SecretsStore secrets) => secrets.Exists(SecretsStore.ElevenLabsApiKey);
 
     private void NormalizeProviderSettings()
     {
@@ -563,6 +632,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _commandChannel?.Dispose();
         // Hard deadline: force-kill the process after 3s no matter what.
         // This runs on a thread-pool thread so a blocked UI thread can't prevent it.
         _ = Task.Run(async () =>

@@ -9,4 +9,12 @@ public enum ShortcutTransition
     None,
     Pressed,
     Released,
+
+    /// <summary>
+    /// Space was pressed while the chord was held (for example Ctrl+Alt+Space):
+    /// the user wants to type a prompt instead of talking. The chord counts as
+    /// released, and no new <see cref="Pressed"/> fires until every chord
+    /// modifier has been let go.
+    /// </summary>
+    TypePromptRequested,
 }

@@ -34,10 +34,13 @@ public class FirstRunFlowTests : IDisposable
     // -- HasRequiredKeys tests --
 
     [Fact]
-    public void HasRequiredKeys_FalseWhenNoSecrets()
+    public void HasRequiredKeys_TrueWhenNoSecrets_BecauseClaudeSignsInThroughItsCli()
     {
-        // Fresh stores with no keys.
-        Assert.False(App.App.HasRequiredKeys(_secrets, _settings));
+        // Fresh stores with no keys: the default provider (Claude via Claude
+        // Code) needs no key and voice keys are optional.
+        Assert.True(App.App.HasRequiredKeys(_secrets, _settings));
+        Assert.False(App.App.HasVoiceInput(_secrets));
+        Assert.False(App.App.HasSpeechOutput(_secrets));
     }
 
     [Fact]
@@ -74,25 +77,29 @@ public class FirstRunFlowTests : IDisposable
     }
 
     [Fact]
-    public void HasRequiredKeys_FalseWhenLlmKeyPresentButAssemblyAiMissing()
+    public void HasRequiredKeys_TrueWhenAssemblyAiMissing_VoiceInputOff()
     {
         _settings.LlmProvider = "anthropic";
         _secrets.Write(SecretsStore.AnthropicApiKey, "sk-test");
         // AssemblyAI key missing.
         _secrets.Write(SecretsStore.ElevenLabsApiKey, "el-test");
 
-        Assert.False(App.App.HasRequiredKeys(_secrets, _settings));
+        Assert.True(App.App.HasRequiredKeys(_secrets, _settings));
+        Assert.False(App.App.HasVoiceInput(_secrets));
+        Assert.True(App.App.HasSpeechOutput(_secrets));
     }
 
     [Fact]
-    public void HasRequiredKeys_FalseWhenLlmKeyPresentButElevenLabsMissing()
+    public void HasRequiredKeys_TrueWhenElevenLabsMissing_SpeechOutputOff()
     {
         _settings.LlmProvider = "anthropic";
         _secrets.Write(SecretsStore.AnthropicApiKey, "sk-test");
         _secrets.Write(SecretsStore.AssemblyAiApiKey, "aai-test");
         // ElevenLabs key missing.
 
-        Assert.False(App.App.HasRequiredKeys(_secrets, _settings));
+        Assert.True(App.App.HasRequiredKeys(_secrets, _settings));
+        Assert.True(App.App.HasVoiceInput(_secrets));
+        Assert.False(App.App.HasSpeechOutput(_secrets));
     }
 
     [Fact]
@@ -141,8 +148,8 @@ public class FirstRunFlowTests : IDisposable
         Assert.Null(vm.AnthropicKeyError);
         Assert.Null(vm.OpenAiKeyError);
         Assert.Null(vm.ZaiKeyError); // Not required for anthropic provider.
-        Assert.NotNull(vm.AssemblyAiKeyError);
-        Assert.NotNull(vm.ElevenLabsKeyError);
+        Assert.Null(vm.AssemblyAiKeyError); // voice keys are optional
+        Assert.Null(vm.ElevenLabsKeyError);
     }
 
     [Fact]
@@ -156,8 +163,8 @@ public class FirstRunFlowTests : IDisposable
         Assert.Null(vm.AnthropicKeyError); // Not required for zai provider.
         Assert.Null(vm.OpenAiKeyError);
         Assert.Null(vm.ZaiKeyError);
-        Assert.NotNull(vm.AssemblyAiKeyError);
-        Assert.NotNull(vm.ElevenLabsKeyError);
+        Assert.Null(vm.AssemblyAiKeyError); // voice keys are optional
+        Assert.Null(vm.ElevenLabsKeyError);
     }
 
     [Fact]
@@ -171,8 +178,8 @@ public class FirstRunFlowTests : IDisposable
         Assert.Null(vm.AnthropicKeyError);
         Assert.Null(vm.OpenAiKeyError);
         Assert.Null(vm.ZaiKeyError);
-        Assert.NotNull(vm.AssemblyAiKeyError);
-        Assert.NotNull(vm.ElevenLabsKeyError);
+        Assert.Null(vm.AssemblyAiKeyError); // voice keys are optional
+        Assert.Null(vm.ElevenLabsKeyError);
     }
 
     [Fact]
@@ -205,7 +212,7 @@ public class FirstRunFlowTests : IDisposable
         vm.ValidateRequiredFields();
 
         Assert.Null(vm.AnthropicKeyError); // Present, no error.
-        Assert.NotNull(vm.AssemblyAiKeyError); // Missing, highlighted.
+        Assert.Null(vm.AssemblyAiKeyError); // Missing but optional: not flagged.
         Assert.Null(vm.ElevenLabsKeyError); // Present, no error.
     }
 

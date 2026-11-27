@@ -32,10 +32,10 @@ public class SettingsViewModelTests : IDisposable
     // -- CanSave tests --
 
     [Fact]
-    public void CanSave_FalseByDefault()
+    public void CanSave_TrueByDefault_NoKeyNeededForClaudeSubscription()
     {
         var vm = new SettingsViewModel(_secrets, _settings);
-        Assert.False(vm.CanSave);
+        Assert.True(vm.CanSave);
     }
 
     [Fact]
@@ -107,25 +107,25 @@ public class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
-    public void CanSave_FalseWhenMissingAssemblyAiKey()
+    public void CanSave_TrueWhenMissingAssemblyAiKey_VoiceIsOptional()
     {
         var vm = new SettingsViewModel(_secrets, _settings);
         vm.SelectedProvider = "anthropic";
         // No assemblyai key.
         vm.ElevenLabsApiKey = "el-test";
 
-        Assert.False(vm.CanSave);
+        Assert.True(vm.CanSave);
     }
 
     [Fact]
-    public void CanSave_FalseWhenMissingElevenLabsKey()
+    public void CanSave_TrueWhenMissingElevenLabsKey_SpeechIsOptional()
     {
         var vm = new SettingsViewModel(_secrets, _settings);
         vm.SelectedProvider = "anthropic";
         vm.AssemblyAiApiKey = "aai-test";
         // No elevenlabs key.
 
-        Assert.False(vm.CanSave);
+        Assert.True(vm.CanSave);
     }
 
     [Fact]

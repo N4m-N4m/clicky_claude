@@ -106,4 +106,44 @@ public class PushToTalkShortcutEngineTests
         Assert.Equal(ShortcutTransition.Pressed,
             engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
     }
+
+    [Fact]
+    public void SpaceWhileChordHeld_requestsTypedPrompt_andSuppressesUntilModifiersReleased()
+    {
+        var engine = new PushToTalkShortcutEngine(PushToTalkShortcut.ControlAlt);
+        engine.Process(PushToTalkShortcutEngine.VK_LCONTROL, isKeyDown: true);
+        Assert.Equal(ShortcutTransition.Pressed,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
+
+        Assert.Equal(ShortcutTransition.TypePromptRequested,
+            engine.Process(PushToTalkShortcutEngine.VK_SPACE, isKeyDown: true));
+        Assert.False(engine.IsPressed);
+
+        // Letting go of the modifiers must not emit Released (no voice turn)...
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_SPACE, isKeyDown: false));
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: false));
+        // ...nor re-press while one chord modifier is still down.
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: false));
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_LCONTROL, isKeyDown: false));
+
+        // After a full release the chord works normally again.
+        engine.Process(PushToTalkShortcutEngine.VK_LCONTROL, isKeyDown: true);
+        Assert.Equal(ShortcutTransition.Pressed,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
+    }
+
+    [Fact]
+    public void SpaceWithoutChord_isIgnored()
+    {
+        var engine = new PushToTalkShortcutEngine(PushToTalkShortcut.ControlAlt);
+        engine.Process(PushToTalkShortcutEngine.VK_LCONTROL, isKeyDown: true);
+        Assert.Equal(ShortcutTransition.None,
+            engine.Process(PushToTalkShortcutEngine.VK_SPACE, isKeyDown: true));
+    }
 }

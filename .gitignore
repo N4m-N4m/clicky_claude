@@ -31,3 +31,4 @@ progress.txt.bak
 graft/
 __pycache__/
 *.pyc
+snapshots/

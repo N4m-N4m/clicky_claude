@@ -63,6 +63,7 @@ public sealed class TrayIconManager : IDisposable
     /// The Companion layer subscribes to this to toggle the control panel.
     /// </summary>
     public event EventHandler? TrayIconClicked;
+    public event EventHandler? AskRequested;
 
     /// <summary>Raised when the user clicks Settings... in the context menu.</summary>
     public event EventHandler? SettingsClicked;
@@ -103,6 +104,9 @@ public sealed class TrayIconManager : IDisposable
         var openItem = new MenuItem { Header = "Open" };
         openItem.Click += (_, _) => TrayIconClicked?.Invoke(this, EventArgs.Empty);
 
+        var askItem = new MenuItem { Header = "Ask…", InputGestureText = "Ctrl+Alt+Space" };
+        askItem.Click += (_, _) => AskRequested?.Invoke(this, EventArgs.Empty);
+
         var settingsItem = new MenuItem { Header = "Settings..." };
         settingsItem.Click += (_, _) => SettingsClicked?.Invoke(this, EventArgs.Empty);
 
@@ -124,6 +128,7 @@ public sealed class TrayIconManager : IDisposable
         quitItem.Click += (_, _) => Application.Current.Shutdown();
 
         menu.Items.Add(openItem);
+        menu.Items.Add(askItem);
         menu.Items.Add(settingsItem);
         menu.Items.Add(_modelSubmenu);
         menu.Items.Add(testOverlayItem);

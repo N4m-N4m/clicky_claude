@@ -163,6 +163,18 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// </summary>
     public event EventHandler? OpenSettingsRequested;
 
+    /// <summary>
+    /// Raised (on the UI thread) when the user pressed Ctrl+Alt+Space: the app
+    /// should show the typed-prompt box.
+    /// </summary>
+    public event EventHandler? TypedPromptRequested;
+
+    private readonly bool _voiceInputAvailable;
+    private readonly bool _speechOutputAvailable;
+
+    /// <summary>False when no speech service is set up: replies are text only.</summary>
+    public bool SpeechOutputAvailable => _speechOutputAvailable;
+
     public CompanionManager(
         CompanionViewModel viewModel,
         GlobalPushToTalkHook hook,
@@ -177,8 +189,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         Func<Task>? prepareForCaptureAsync = null,
         string llmProvider = "unknown",
         string llmModel = "unknown",
-        bool useRedesignedPointingProtocol = false)
+        bool useRedesignedPointingProtocol = false,
+        bool voiceInputAvailable = true,
+        bool speechOutputAvailable = true)
     {
+        _voiceInputAvailable = voiceInputAvailable;
+        _speechOutputAvailable = speechOutputAvailable;
         _viewModel = viewModel;
         _hook = hook;
         _llmClient = llmClient;
@@ -237,6 +253,9 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             case ShortcutTransition.Released:
                 HandleReleased();
                 break;
+            case ShortcutTransition.TypePromptRequested:
+                HandleTypePromptRequested();
+                break;
         }
     }
 
@@ -245,6 +264,14 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         // Don't start a new recording if already listening
         if (_viewModel.VoiceState == VoiceState.Listening)
             return;
+
+        if (!_voiceInputAvailable)
+        {
+            // No speech-to-text service: wait to see whether this becomes
+            // Ctrl+Alt+Space (typed prompt); a plain release shows a hint.
+            _viewModel.IsShortcutPressed = true;
+            return;
+        }
 
         // Cancel any in-progress response and TTS from a previous utterance
         // (mirrors currentResponseTask?.cancel() + elevenLabsTTSClient.stopPlayback())
@@ -279,6 +306,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     {
         _viewModel.IsShortcutPressed = false;
 
+        if (!_voiceInputAvailable)
+        {
+            _viewModel.LastError = "Voice needs an AssemblyAI key in Settings. Press Ctrl+Alt+Space to type instead.";
+            return;
+        }
+
         if (_viewModel.VoiceState != VoiceState.Listening)
             return;
 
@@ -287,6 +320,43 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
         // Stop mic capture and request final transcript
         _stopRecordingTask = StopRecordingAndProcessAsync();
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+Space: drop the voice recording that the Ctrl+Alt press started
+    /// (nothing is transcribed or sent) and ask the app to show the prompt box.
+    /// </summary>
+    private void HandleTypePromptRequested()
+    {
+        _viewModel.IsShortcutPressed = false;
+
+        if (_viewModel.VoiceState == VoiceState.Listening)
+        {
+            _micCaptureCts?.Cancel();
+            _activeMicCapture?.Dispose();
+            _activeMicCapture = null;
+            _activeTranscriptionSession?.Dispose();
+            _activeTranscriptionSession = null;
+            _viewModel.VoiceState = VoiceState.Idle;
+        }
+
+        ClearCaptureOnPress();
+        _overlayManager?.ResumeCursorFollowing();
+        DebugLog.Write("[TYPE] typed prompt requested");
+        TypedPromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Runs a turn from typed text: a fresh screenshot is taken now, then the
+    /// same pipeline as a voice turn runs. With <paramref name="speak"/> false
+    /// the reply is only shown as text.
+    /// </summary>
+    public void SubmitTypedPrompt(string text, bool speak)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        ClearCaptureOnPress();
+        DebugLog.Write($"[TYPE] typed prompt submitted chars={text.Length} speak={speak}");
+        SendTranscriptToClaudeWithScreenshot(text.Trim(), speak: speak, typed: true);
     }
 
     private async Task StartRecordingAsync(CancellationToken ct)
@@ -441,9 +511,15 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// Captures screenshots, sends transcript + images to Claude, streams response,
     /// then plays TTS. Mirrors <c>sendTranscriptToClaudeWithScreenshot</c> on Mac.
     /// </summary>
-    internal void SendTranscriptToClaudeWithScreenshot(string transcript)
+    internal void SendTranscriptToClaudeWithScreenshot(string transcript, bool speak = true, bool typed = false)
     {
         CancelCurrentResponse();
+        var speakReply = speak && _speechOutputAvailable;
+        // The note goes in the user text, not the system prompt, so voice and
+        // typed turns share one system prompt (and one warm Claude process).
+        var llmUserText = typed && !speakReply
+            ? transcript + "\n\n(the user typed this and will read your reply on screen instead of hearing it.)"
+            : transcript;
 
         _responseCts = new CancellationTokenSource();
         var ct = _responseCts.Token;
@@ -458,7 +534,13 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
         _currentResponseTask = Task.Run(async () =>
         {
-            await _dispatcher.InvokeAsync(() => _viewModel.VoiceState = VoiceState.Processing);
+            await _dispatcher.InvokeAsync(() =>
+            {
+                _viewModel.VoiceState = VoiceState.Processing;
+                _viewModel.LastPromptText = transcript;
+                _viewModel.ResponseText = null;
+                _viewModel.ClearError();
+            });
 
             var timing = TurnTimingRecord.Start(_llmProvider, _llmModel);
             timing.Mark("turn-start", $"transcriptChars={transcript.Length}");
@@ -522,7 +604,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                         firstTtsPlaybackSeen = true;
                         timing.Mark("first-tts-playback-start", $"sentenceChars={sentence.Length}");
                     }
-                });
+                }, enabled: speakReply);
                 var ttsStarted = false;
 
                 if (_useRedesignedPointingProtocol)
@@ -532,6 +614,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                         labeledScreens,
                         screens,
                         transcript,
+                        llmUserText,
                         responseBuilder,
                         pipeline,
                         timing,
@@ -547,7 +630,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                     historySnapshot,
                     labeledScreens,
                     KnowledgeContextProvider.BuildPrompt(CompanionSystemPrompt),
-                    transcript,
+                    llmUserText,
                     ct).ConfigureAwait(false))
                 {
                     if (!firstLlmTokenSeen)
@@ -557,6 +640,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                     }
 
                     responseBuilder.Append(delta);
+                    var shownSoFar = PointTagParser.Parse(responseBuilder.ToString()).SpokenText;
+                    await _dispatcher.InvokeAsync(() => _viewModel.ResponseText = shownSoFar);
 
                     // Feed delta to sentence tokenizer; enqueue complete sentences for TTS
                     var sentences = tokenizer.Feed(delta);
@@ -611,6 +696,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                 // Parse [POINT:...] tags from the full response for the overlay cursor
                 var parseResult = PointTagParser.Parse(fullResponse);
                 var spokenText = parseResult.SpokenText;
+                await _dispatcher.InvokeAsync(() => _viewModel.ResponseText = spokenText.Trim());
                 timing.Mark("point-parse", TurnTimingRecord.FormatPointDirective(parseResult.Directive));
 
                 // â”€â”€ [POINT] diagnostic logging: parse result â”€â”€
@@ -694,6 +780,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         IReadOnlyList<CapturedScreen> labeledScreens,
         IReadOnlyList<CapturedScreen> screens,
         string transcript,
+        string llmUserText,
         StringBuilder responseBuilder,
         TtsPipeline pipeline,
         TurnTimingRecord timing,
@@ -712,7 +799,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             historySnapshot,
             labeledScreens,
             KnowledgeContextProvider.BuildPrompt(systemPrompt),
-            transcript,
+            llmUserText,
             ct).ConfigureAwait(false))
         {
             if (!firstLlmTokenSeen)
@@ -728,6 +815,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         if (ct.IsCancellationRequested) return;
 
         var result = StructuredPointingTurnParser.Parse(responseBuilder.ToString());
+        await _dispatcher.InvokeAsync(() => _viewModel.ResponseText = result.SpokenText.Trim());
         var directives = StructuredPointingTurnParser.ToDirectives(result.PointIntents, screens);
         var drawingDirectives = gamerModeEnabled
             ? StructuredPointingTurnParser.ToDrawingDirectives(result.PointIntents, screens)

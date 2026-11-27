@@ -112,10 +112,15 @@ public sealed class GlobalPushToTalkHook : IDisposable
                     // Unbounded single-writer channel — TryWrite always succeeds.
                     _channel.Writer.TryWrite(transition);
                 }
+
+                // The Space of Ctrl+Alt+Space opens Clicky's prompt box; swallow
+                // it so the focused app doesn't also receive a space.
+                if (transition == ShortcutTransition.TypePromptRequested)
+                    return (IntPtr)1;
             }
         }
 
-        // Always listen-only: forward the event untouched so no keystrokes are
+        // Otherwise listen-only: forward the event untouched so no keystrokes are
         // swallowed. This mirrors the `.listenOnly` flag on Mac's CGEvent tap.
         return NativeMethods.CallNextHookEx(_hookId, nCode, wParam, lParam);
     }

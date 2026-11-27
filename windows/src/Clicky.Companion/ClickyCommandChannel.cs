@@ -1,0 +1,143 @@
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Clicky.Companion;
+
+/// <summary>One command sent to the running Clicky.</summary>
+public sealed record ClickyCommand(
+    [property: JsonPropertyName("command")] string Command,
+    [property: JsonPropertyName("text")] string? Text = null,
+    [property: JsonPropertyName("speak")] bool Speak = false);
+
+/// <summary>
+/// A local named pipe the running Clicky listens on, so a second launch
+/// (<c>Clicky.App.exe --ask</c>, <c>--prompt "text"</c>), a launcher, a
+/// Stream Deck button or a scheduled job can drive it. Only processes of the
+/// same Windows user can connect (<see cref="PipeOptions.CurrentUserOnly"/>).
+///
+/// Wire format: one JSON <see cref="ClickyCommand"/> line per connection, one
+/// JSON reply line <c>{"ok":true}</c> or <c>{"ok":false,"error":"..."}</c>.
+/// </summary>
+public sealed class ClickyCommandChannel : IDisposable
+{
+    public const string Ask = "ask";
+    public const string Prompt = "prompt";
+    public const string Task = "task";
+
+    private readonly string _pipeName;
+    private readonly Func<ClickyCommand, Task<string?>> _handle;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _loop;
+
+    /// <param name="handle">Runs a command; returns null on success or an error message.</param>
+    public ClickyCommandChannel(Func<ClickyCommand, Task<string?>> handle, string? pipeName = null)
+    {
+        _handle = handle;
+        _pipeName = pipeName ?? DefaultPipeName;
+    }
+
+    public static string DefaultPipeName => $"ClickyCommands-{Environment.UserName}";
+
+    public void Start() => _loop = System.Threading.Tasks.Task.Run(() => ListenAsync(_cts.Token));
+
+    private async Task ListenAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var server = new NamedPipeServerStream(
+                    _pipeName,
+                    PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+
+                using var reader = new StreamReader(server, new UTF8Encoding(false), leaveOpen: true);
+                using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+
+                string? error;
+                try
+                {
+                    var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                    var command = line is null ? null : JsonSerializer.Deserialize<ClickyCommand>(line);
+                    error = command is null || string.IsNullOrWhiteSpace(command.Command)
+                        ? "empty command"
+                        : await _handle(command).ConfigureAwait(false);
+                }
+                catch (JsonException ex)
+                {
+                    error = "invalid command: " + ex.Message;
+                }
+
+                await writer.WriteLineAsync(JsonSerializer.Serialize(new { ok = error is null, error })).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write("[CMD] command pipe error", ex);
+                await System.Threading.Tasks.Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Sends a command to the running Clicky. Returns null on success, otherwise the error.</summary>
+    public static async Task<string?> SendAsync(ClickyCommand command, string? pipeName = null, int timeoutMs = 3000)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName ?? DefaultPipeName, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await client.ConnectAsync(timeoutMs).ConfigureAwait(false);
+            using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            await writer.WriteLineAsync(JsonSerializer.Serialize(command)).ConfigureAwait(false);
+            var reply = await reader.ReadLineAsync().ConfigureAwait(false);
+            if (reply is null) return "no reply from Clicky";
+            using var doc = JsonDocument.Parse(reply);
+            return doc.RootElement.GetProperty("ok").GetBoolean()
+                ? null
+                : doc.RootElement.GetProperty("error").GetString();
+        }
+        catch (TimeoutException)
+        {
+            return "Clicky is not running";
+        }
+    }
+
+    /// <summary>
+    /// Reads command-line arguments: <c>--ask</c>, <c>--prompt "text" [--speak]</c>,
+    /// <c>--task "text"</c>. Returns null when the arguments hold no command.
+    /// </summary>
+    public static ClickyCommand? ParseArgs(IReadOnlyList<string> args)
+    {
+        var speak = args.Contains("--speak");
+        for (var i = 0; i < args.Count; i++)
+        {
+            switch (args[i])
+            {
+                case "--ask":
+                    return new ClickyCommand(Ask);
+                case "--prompt" when i + 1 < args.Count:
+                    return new ClickyCommand(Prompt, args[i + 1], speak);
+                case "--task" when i + 1 < args.Count:
+                    return new ClickyCommand(Task, args[i + 1]);
+            }
+        }
+        return null;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try { _loop?.Wait(TimeSpan.FromSeconds(1)); } catch { }
+        _cts.Dispose();
+    }
+}

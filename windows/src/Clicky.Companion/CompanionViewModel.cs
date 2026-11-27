@@ -170,6 +170,39 @@ public sealed class CompanionViewModel : INotifyPropertyChanged
 
     public bool HasError => !string.IsNullOrEmpty(_lastError);
 
+    private string? _responseText;
+    private string? _lastPromptText;
+
+    /// <summary>
+    /// The current or last reply as text (point tags stripped). Shown in the
+    /// panel and the reply bubble, so typed turns can be read without speech.
+    /// </summary>
+    public string? ResponseText
+    {
+        get => _responseText;
+        set
+        {
+            if (_responseText == value) return;
+            _responseText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasResponseText));
+        }
+    }
+
+    public bool HasResponseText => !string.IsNullOrWhiteSpace(_responseText);
+
+    /// <summary>What the user last said or typed.</summary>
+    public string? LastPromptText
+    {
+        get => _lastPromptText;
+        set
+        {
+            if (_lastPromptText == value) return;
+            _lastPromptText = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>
     /// Display name for the currently-active LLM model, shown in the panel footer.
     /// Updated by App.xaml.cs when the model is switched via the tray menu.
