@@ -169,10 +169,15 @@ public partial class App : Application
         // Populate the tray Model submenu.
         RefreshModelMenu();
 
-        // Initialize WinSparkle auto-update (mirrors Sparkle integration in Mac).
-        _autoUpdateService = new AutoUpdateService();
-        _autoUpdateService.Initialize(
-            "https://raw.githubusercontent.com/julianjear/makesomething-mac-app/main/appcast.xml");
+        // WinSparkle auto-update is off unless an update feed is configured with
+        // CLICKY_APPCAST_URL. The upstream feed belongs to another build, so a
+        // local build never checks it by default.
+        var appcastUrl = Environment.GetEnvironmentVariable("CLICKY_APPCAST_URL");
+        if (!string.IsNullOrWhiteSpace(appcastUrl))
+        {
+            _autoUpdateService = new AutoUpdateService();
+            _autoUpdateService.Initialize(appcastUrl);
+        }
     }
 
     /// <summary>

@@ -28,3 +28,6 @@ Clicky.App.exe
 .last-branch
 prompt.md
 progress.txt.bak
+graft/
+__pycache__/
+*.pyc

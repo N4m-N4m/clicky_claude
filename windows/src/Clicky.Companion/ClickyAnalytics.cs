@@ -40,12 +40,24 @@ public static class ClickyAnalytics
     }
 
     /// <summary>
+    /// Analytics are off unless the user opts in by setting the environment
+    /// variable <c>CLICKY_ANALYTICS=1</c>. This build is meant to run fully
+    /// locally, so nothing is sent to PostHog by default.
+    /// </summary>
+    public static bool IsOptedIn(Func<string, string?>? readEnvironment = null)
+    {
+        readEnvironment ??= Environment.GetEnvironmentVariable;
+        return readEnvironment("CLICKY_ANALYTICS") is "1" or "true" or "TRUE" or "True";
+    }
+
+    /// <summary>
     /// Configures the PostHog SDK. Must be called once at app startup
-    /// before any Track* calls. No-op if the user has opted out.
+    /// before any Track* calls. No-op unless the user opted in and has not
+    /// opted out.
     /// </summary>
     public static void Configure()
     {
-        if (IsOptedOut()) return;
+        if (!IsOptedIn() || IsOptedOut()) return;
 
         try
         {

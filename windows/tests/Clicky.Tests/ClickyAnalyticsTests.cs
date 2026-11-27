@@ -39,6 +39,14 @@ public class ClickyAnalyticsTests
     }
 
     [Fact]
+    public void IsOptedIn_IsFalseUnlessClickyAnalyticsIsSetToOne()
+    {
+        Assert.False(ClickyAnalytics.IsOptedIn(_ => null));
+        Assert.False(ClickyAnalytics.IsOptedIn(_ => "0"));
+        Assert.True(ClickyAnalytics.IsOptedIn(name => name == "CLICKY_ANALYTICS" ? "1" : null));
+    }
+
+    [Fact]
     public void Configure_TrackAppOpened_Shutdown_FullLifecycle()
     {
         // Full lifecycle should not throw.
