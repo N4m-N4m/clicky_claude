@@ -126,10 +126,10 @@ public class SettingsStore
     internal class SettingsData
     {
         [JsonPropertyName("llmProvider")]
-        public string LlmProvider { get; set; } = "codex";
+        public string LlmProvider { get; set; } = LlmProviderCatalog.DefaultProvider;
 
         [JsonPropertyName("llmModel")]
-        public string LlmModel { get; set; } = "gpt-5.5";
+        public string LlmModel { get; set; } = "sonnet";
 
         [JsonPropertyName("elevenLabsVoiceId")]
         // Default to Adam — one of ElevenLabs' built-in default voices that free

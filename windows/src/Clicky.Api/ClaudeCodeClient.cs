@@ -1,0 +1,390 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Clicky.Capture;
+
+namespace Clicky.Api;
+
+/// <summary>What a Claude Code process is started with.</summary>
+public sealed record ClaudeCodeLaunch(
+    string Model,
+    string SystemPrompt,
+    string Effort,
+    string WorkingDirectory);
+
+/// <summary>
+/// One running <c>claude -p</c> process speaking stream-json over stdin/stdout.
+/// Kept behind an interface so tests can feed recorded output.
+/// </summary>
+public interface IClaudeCodeProcess : IDisposable
+{
+    Task WriteLineAsync(string line, CancellationToken ct);
+    Task<string?> ReadLineAsync(CancellationToken ct);
+    string StandardErrorTail { get; }
+}
+
+/// <summary>
+/// Streams answers through the locally installed Claude Code CLI, so turns run
+/// on the user's Claude subscription (Pro/Max sign-in owned by Claude Code)
+/// instead of an API key.
+///
+/// Each turn runs in a fresh <c>claude -p</c> process that was started ahead of
+/// time (a "spare"), so a turn costs well under a second of overhead. The turn
+/// gets the conversation history as text plus only the current screenshots, so
+/// old screenshots never pile up in the model's context. After the turn the
+/// process is closed and a new spare is started for the next turn.
+/// </summary>
+public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
+{
+    public const string DefaultModel = "sonnet";
+
+    private readonly string _model;
+    private readonly string _effort;
+    private readonly string _workingDirectory;
+    private readonly Func<ClaudeCodeLaunch, IClaudeCodeProcess> _startProcess;
+    private readonly SemaphoreSlim _turnLock = new(1, 1);
+    private readonly object _spareLock = new();
+    private (ClaudeCodeLaunch Launch, IClaudeCodeProcess Process)? _spare;
+    private bool _disposed;
+
+    public ClaudeCodeClient(
+        string model = DefaultModel,
+        string effort = "low",
+        string? workingDirectory = null,
+        Func<ClaudeCodeLaunch, IClaudeCodeProcess>? startProcess = null,
+        string? warmUpSystemPrompt = null)
+    {
+        _model = string.IsNullOrWhiteSpace(model) ? DefaultModel : model;
+        _effort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
+        _workingDirectory = workingDirectory ?? DefaultWorkingDirectory();
+        _startProcess = startProcess ?? ClaudeCodeCliProcess.Start;
+
+        if (warmUpSystemPrompt is not null)
+            StartSpare(LaunchFor(warmUpSystemPrompt));
+    }
+
+    /// <summary>
+    /// A dedicated folder so the chat process does not pick up a project's
+    /// CLAUDE.md or settings from wherever Clicky happens to run.
+    /// </summary>
+    public static string DefaultWorkingDirectory()
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Clicky",
+            "claude-chat");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public async IAsyncEnumerable<string> SendAsync(
+        IReadOnlyList<Message> history,
+        IReadOnlyList<CapturedScreen> screens,
+        string systemPrompt,
+        string userText,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _turnLock.WaitAsync(ct).ConfigureAwait(false);
+
+        var launch = LaunchFor(systemPrompt);
+        IClaudeCodeProcess? process = null;
+        try
+        {
+            process = TakeSpare(launch) ?? _startProcess(launch);
+            await process.WriteLineAsync(BuildUserMessageLine(history, screens, userText), ct)
+                .ConfigureAwait(false);
+
+            // Start the next turn's process while this one streams.
+            StartSpare(launch);
+
+            while (true)
+            {
+                var line = await process.ReadLineAsync(ct).ConfigureAwait(false);
+                if (line is null)
+                {
+                    throw new InvalidOperationException(
+                        "Claude Code exited before finishing the answer. " +
+                        "Check that `claude` is installed and signed in (run `claude` then /login). " +
+                        process.StandardErrorTail);
+                }
+
+                var evt = ParseEvent(line);
+                if (evt.TextDelta is not null)
+                    yield return evt.TextDelta;
+                if (evt.IsResult)
+                {
+                    if (evt.ErrorMessage is not null)
+                        throw new InvalidOperationException($"Claude Code error: {evt.ErrorMessage}");
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            process?.Dispose();
+            _turnLock.Release();
+        }
+    }
+
+    private ClaudeCodeLaunch LaunchFor(string systemPrompt) =>
+        new(_model, systemPrompt, _effort, _workingDirectory);
+
+    private IClaudeCodeProcess? TakeSpare(ClaudeCodeLaunch launch)
+    {
+        lock (_spareLock)
+        {
+            if (_spare is not { } spare) return null;
+            _spare = null;
+            if (spare.Launch == launch) return spare.Process;
+            spare.Process.Dispose(); // started with another prompt or model
+            return null;
+        }
+    }
+
+    private void StartSpare(ClaudeCodeLaunch launch)
+    {
+        if (_disposed) return;
+        try
+        {
+            var process = _startProcess(launch);
+            lock (_spareLock)
+            {
+                _spare?.Process.Dispose();
+                _spare = (launch, process);
+            }
+        }
+        catch
+        {
+            // A missing CLI surfaces on the next real turn with a clear error.
+        }
+    }
+
+    /// <summary>Builds one stream-json user message: history text, screens, then the request.</summary>
+    internal static string BuildUserMessageLine(
+        IReadOnlyList<Message> history,
+        IReadOnlyList<CapturedScreen> screens,
+        string userText)
+    {
+        var content = new List<object>();
+
+        if (history.Count > 0)
+        {
+            var sb = new StringBuilder("earlier in this conversation (most recent last):\n");
+            foreach (var turn in history)
+            {
+                sb.Append("user: ").AppendLine(turn.UserText);
+                sb.Append("you: ").AppendLine(turn.AssistantText);
+            }
+            content.Add(new { type = "text", text = sb.ToString() });
+        }
+
+        foreach (var screen in screens)
+        {
+            content.Add(new
+            {
+                type = "image",
+                source = new
+                {
+                    type = "base64",
+                    media_type = AnthropicDirectClient.DetectImageMediaType(screen.ImageBytes),
+                    data = Convert.ToBase64String(screen.ImageBytes)
+                }
+            });
+            content.Add(new { type = "text", text = screen.Label });
+        }
+
+        content.Add(new { type = "text", text = userText });
+
+        return JsonSerializer.Serialize(new
+        {
+            type = "user",
+            message = new { role = "user", content }
+        });
+    }
+
+    internal readonly record struct StreamEvent(string? TextDelta, bool IsResult, string? ErrorMessage);
+
+    /// <summary>Reads one stream-json output line. Only text deltas and the final result matter.</summary>
+    internal static StreamEvent ParseEvent(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var typeProp)) return default;
+
+            switch (typeProp.GetString())
+            {
+                case "stream_event":
+                    if (root.TryGetProperty("event", out var evt) &&
+                        evt.TryGetProperty("type", out var evtType) &&
+                        evtType.GetString() == "content_block_delta" &&
+                        evt.TryGetProperty("delta", out var delta) &&
+                        delta.TryGetProperty("type", out var deltaType) &&
+                        deltaType.GetString() == "text_delta" &&
+                        delta.TryGetProperty("text", out var text))
+                    {
+                        return new StreamEvent(text.GetString(), false, null);
+                    }
+                    return default;
+
+                case "result":
+                    var isError = root.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
+                    string? message = null;
+                    if (isError)
+                    {
+                        message = root.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.String
+                            ? r.GetString()
+                            : root.TryGetProperty("subtype", out var st) ? st.GetString() : "unknown error";
+                    }
+                    return new StreamEvent(null, true, message ?? (isError ? "unknown error" : null));
+            }
+        }
+        catch (JsonException)
+        {
+            // Non-JSON noise on stdout is ignored.
+        }
+        return default;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        lock (_spareLock)
+        {
+            _spare?.Process.Dispose();
+            _spare = null;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Starts the real <c>claude</c> executable.</summary>
+public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
+{
+    private readonly Process _process;
+    private readonly string _systemPromptFile;
+    private readonly StringBuilder _stderr = new();
+
+    private ClaudeCodeCliProcess(Process process, string systemPromptFile)
+    {
+        _process = process;
+        _systemPromptFile = systemPromptFile;
+        _process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            lock (_stderr)
+            {
+                _stderr.AppendLine(e.Data);
+                if (_stderr.Length > 4000) _stderr.Remove(0, _stderr.Length - 4000);
+            }
+        };
+        _process.BeginErrorReadLine();
+    }
+
+    /// <summary>The executable: <c>CLICKY_CLAUDE_PATH</c> if set, otherwise <c>claude</c> on PATH.</summary>
+    public static string ExecutablePath =>
+        Environment.GetEnvironmentVariable("CLICKY_CLAUDE_PATH") is { Length: > 0 } path ? path : "claude";
+
+    /// <summary>The arguments for a one-turn chat process with no tools.</summary>
+    public static IReadOnlyList<string> BuildArguments(ClaudeCodeLaunch launch, string systemPromptFile) => new[]
+    {
+        "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model", launch.Model,
+        "--effort", launch.Effort,
+        "--tools", "",
+        "--system-prompt-file", systemPromptFile,
+        "--no-session-persistence",
+        // Skip user-level hooks and plugins: they slow every turn and the chat
+        // process needs none of them. Sign-in is read regardless. Never use
+        // --bare: it ignores the subscription sign-in.
+        "--setting-sources", "project",
+    };
+
+    public static IClaudeCodeProcess Start(ClaudeCodeLaunch launch)
+    {
+        var promptFile = Path.Combine(Path.GetTempPath(), $"clicky-claude-prompt-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(promptFile, launch.SystemPrompt, new UTF8Encoding(false));
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = ExecutablePath,
+            WorkingDirectory = launch.WorkingDirectory,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+            StandardInputEncoding = new UTF8Encoding(false),
+        };
+        foreach (var arg in BuildArguments(launch, promptFile))
+            psi.ArgumentList.Add(arg);
+
+        // An API key in the environment would make Claude Code bill that key
+        // instead of the user's subscription.
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
+        psi.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
+
+        try
+        {
+            var process = Process.Start(psi)
+                ?? throw new InvalidOperationException("Could not start Claude Code.");
+            return new ClaudeCodeCliProcess(process, promptFile);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            TryDelete(promptFile);
+            throw new InvalidOperationException(
+                "Claude Code (`claude`) was not found. Install it from https://claude.com/claude-code " +
+                "and sign in, or set CLICKY_CLAUDE_PATH.", ex);
+        }
+    }
+
+    public string StandardErrorTail
+    {
+        get { lock (_stderr) return _stderr.ToString().Trim(); }
+    }
+
+    public async Task WriteLineAsync(string line, CancellationToken ct)
+    {
+        await _process.StandardInput.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+        await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<string?> ReadLineAsync(CancellationToken ct) =>
+        await _process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+
+    public void Dispose()
+    {
+        try
+        {
+            if (!_process.HasExited)
+                _process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // Already gone.
+        }
+        _process.Dispose();
+        TryDelete(_systemPromptFile);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch { }
+    }
+}

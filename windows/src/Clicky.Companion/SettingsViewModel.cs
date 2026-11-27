@@ -22,7 +22,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly SettingsStore _settingsStore;
     private readonly HttpClient _httpClient;
 
-    private string _selectedProvider = "codex";
+    private string _selectedProvider = LlmProviderCatalog.DefaultProvider;
     private string _selectedModel = "gpt-5.5";
 
     private string _anthropicApiKey = "";
@@ -143,10 +143,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     // -- Provider / Model --
 
-    public static IReadOnlyList<ProviderChoice> Providers { get; } = new[]
-    {
-        new ProviderChoice("codex", "OpenAI Codex OAuth"),
-    };
+    public static IReadOnlyList<ProviderChoice> Providers => LlmProviderCatalog.Providers;
 
     public string SelectedProvider
     {
@@ -167,8 +164,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public IReadOnlyList<ModelChoice> AvailableModels => _selectedProvider switch
     {
-        "codex" => CodexModels,
-        _ => AnthropicModels,
+        LlmProviderCatalog.Codex => CodexModels,
+        _ => ClaudeCodeModels,
     };
 
     public string SelectedModel
@@ -182,14 +179,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
-    public static IReadOnlyList<ModelChoice> CodexModels { get; } = new[]
-    {
-        new ModelChoice("gpt-5.5", "GPT-5.5 (Codex OAuth)"),
-        new ModelChoice("gpt-5.4", "GPT-5.4 (Codex OAuth)"),
-        new ModelChoice("gpt-5.4-mini", "GPT-5.4 Mini (Codex OAuth)"),
-        new ModelChoice("gpt-5.3-codex", "GPT-5.3 Codex"),
-        new ModelChoice("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark"),
-    };
+    public static IReadOnlyList<ModelChoice> CodexModels { get; } =
+        LlmProviderCatalog.ModelsFor(LlmProviderCatalog.Codex).Select(m => new ModelChoice(m.Model, m.DisplayName)).ToList();
+
+    public static IReadOnlyList<ModelChoice> ClaudeCodeModels { get; } =
+        LlmProviderCatalog.ModelsFor(LlmProviderCatalog.ClaudeCode).Select(m => new ModelChoice(m.Model, m.DisplayName)).ToList();
 
     public static IReadOnlyList<ModelChoice> AnthropicModels { get; } = new[]
     {
@@ -442,21 +436,21 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     /// </summary>
     public void ValidateRequiredFields()
     {
-        if (_selectedProvider == "codex")
+        if (IsLocalProvider)
             AnthropicKeyError = null;
         else if (_selectedProvider == "anthropic" && !HasKey(_anthropicApiKey, _anthropicKeyIsSaved))
             AnthropicKeyError = "Required for your selected service";
         else
             AnthropicKeyError = null;
 
-        if (_selectedProvider == "codex")
+        if (IsLocalProvider)
             OpenAiKeyError = null;
         else if (_selectedProvider == "openai" && !HasKey(_openAiApiKey, _openAiKeyIsSaved))
             OpenAiKeyError = "Required for your selected service";
         else
             OpenAiKeyError = null;
 
-        if (_selectedProvider == "codex")
+        if (IsLocalProvider)
             ZaiKeyError = null;
         else if (_selectedProvider == "zai" && !HasKey(_zaiApiKey, _zaiKeyIsSaved))
             ZaiKeyError = "Required for your selected service";
@@ -488,8 +482,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             {
                 "zai" => HasKey(_zaiApiKey, _zaiKeyIsSaved),
                 "openai" => HasKey(_openAiApiKey, _openAiKeyIsSaved),
-                "codex" => true,
-                _ => HasKey(_anthropicApiKey, _anthropicKeyIsSaved),
+                "anthropic" => HasKey(_anthropicApiKey, _anthropicKeyIsSaved),
+                _ => true, // claude-code and codex sign in through their own CLI
             };
 
             bool hasAudioKeys = HasKey(_assemblyAiApiKey, _assemblyAiKeyIsSaved)
@@ -498,6 +492,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             return hasLlmKey && hasAudioKeys;
         }
     }
+
+    /// <summary>The selected service signs in through a local CLI and needs no API key.</summary>
+    public bool IsLocalProvider =>
+        _selectedProvider is LlmProviderCatalog.ClaudeCode or LlmProviderCatalog.Codex;
 
     private static bool HasKey(string key, bool isSaved) =>
         isSaved || !string.IsNullOrWhiteSpace(key);
@@ -733,7 +731,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private void LoadFromStores()
     {
         _selectedProvider = NormalizeProvider(_settingsStore.LlmProvider);
-        _selectedModel = NormalizeModel(_settingsStore.LlmModel);
+        _selectedModel = LlmProviderCatalog.NormalizeModel(_selectedProvider, _settingsStore.LlmModel);
         _elevenLabsVoiceId = _settingsStore.ElevenLabsVoiceId;
 
         // Seed device selection from the store. If the saved device ID is no
@@ -762,16 +760,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     private static string NormalizeProvider(string provider) =>
-        provider == "codex" ? "codex" : "codex";
-
-    private static string NormalizeModel(string model)
-    {
-        foreach (var choice in CodexModels)
-        {
-            if (choice.Value == model) return model;
-        }
-        return CodexModels[0].Value;
-    }
+        LlmProviderCatalog.NormalizeProvider(provider);
 
     private static string ResolveSavedDeviceId(string saved, IReadOnlyList<AudioDevices.DeviceInfo> available)
     {

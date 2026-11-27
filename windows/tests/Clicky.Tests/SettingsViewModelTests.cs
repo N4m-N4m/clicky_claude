@@ -149,14 +149,16 @@ public class SettingsViewModelTests : IDisposable
     {
         var vm = new SettingsViewModel(_secrets, _settings);
 
+        vm.SelectedProvider = "codex";
+        Assert.Equal(SettingsViewModel.CodexModels, vm.AvailableModels);
+
+        vm.SelectedProvider = "claude-code";
+        Assert.Equal(SettingsViewModel.ClaudeCodeModels, vm.AvailableModels);
+
+        // Retired API-key providers fall back to Claude via the subscription.
+        vm.SelectedProvider = "codex";
         vm.SelectedProvider = "anthropic";
-        Assert.Equal(SettingsViewModel.CodexModels, vm.AvailableModels);
-
-        vm.SelectedProvider = "zai";
-        Assert.Equal(SettingsViewModel.CodexModels, vm.AvailableModels);
-
-        vm.SelectedProvider = "openai";
-        Assert.Equal(SettingsViewModel.CodexModels, vm.AvailableModels);
+        Assert.Equal(SettingsViewModel.ClaudeCodeModels, vm.AvailableModels);
     }
 
     [Fact]
@@ -164,14 +166,15 @@ public class SettingsViewModelTests : IDisposable
     {
         var vm = new SettingsViewModel(_secrets, _settings);
 
-        vm.SelectedProvider = "zai";
+        vm.SelectedProvider = "codex";
         Assert.Equal("gpt-5.5", vm.SelectedModel);
 
-        vm.SelectedProvider = "openai";
-        Assert.Equal("gpt-5.5", vm.SelectedModel);
+        vm.SelectedProvider = "claude-code";
+        Assert.Equal("sonnet", vm.SelectedModel);
 
+        vm.SelectedProvider = "codex";
         vm.SelectedProvider = "anthropic";
-        Assert.Equal("gpt-5.5", vm.SelectedModel);
+        Assert.Equal("sonnet", vm.SelectedModel);
     }
 
     // -- Save persistence tests --
@@ -204,15 +207,15 @@ public class SettingsViewModelTests : IDisposable
         vm.Save();
 
         Assert.Equal("openai-new", _secrets.Read(SecretsStore.OpenAiApiKey));
-        Assert.Equal("codex", _settings.LlmProvider);
-        Assert.Equal("gpt-5.5", _settings.LlmModel);
+        Assert.Equal("claude-code", _settings.LlmProvider);
+        Assert.Equal("sonnet", _settings.LlmModel);
     }
 
     [Fact]
     public void Save_WritesSettingsToSettingsStore()
     {
         var vm = new SettingsViewModel(_secrets, _settings);
-        vm.SelectedProvider = "zai";
+        vm.SelectedProvider = "codex";
         vm.SelectedModel = "gpt-5.4";
         vm.ElevenLabsVoiceId = "custom-voice";
         vm.ZaiApiKey = "zai-key";
@@ -374,8 +377,8 @@ public class SettingsViewModelTests : IDisposable
 
         var vm = new SettingsViewModel(_secrets, _settings);
 
-        Assert.Equal("codex", vm.SelectedProvider);
-        Assert.Equal("gpt-5.5", vm.SelectedModel);
+        Assert.Equal("claude-code", vm.SelectedProvider);
+        Assert.Equal("sonnet", vm.SelectedModel);
     }
 
     [Fact]

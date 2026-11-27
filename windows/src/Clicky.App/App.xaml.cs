@@ -244,8 +244,12 @@ public partial class App : Application
 
     private ILlmClient BuildLlmClient()
     {
-        NormalizeCodexProviderSettings();
-        return new CodexAppServerClient(model: _settingsStore!.LlmModel);
+        NormalizeProviderSettings();
+        return _settingsStore!.LlmProvider switch
+        {
+            LlmProviderCatalog.Codex => new CodexAppServerClient(model: _settingsStore.LlmModel),
+            _ => new ClaudeCodeClient(model: _settingsStore.LlmModel),
+        };
     }
 
     private AssemblyAiStreamingTranscriber BuildTranscriber()
@@ -268,37 +272,22 @@ public partial class App : Application
     /// </summary>
     internal List<ModelMenuEntry> BuildModelMenuEntries()
     {
-        return new List<ModelMenuEntry>
-        {
-            new() { Provider = "codex", Model = "gpt-5.5", DisplayName = "GPT-5.5 (Codex OAuth)", IsEnabled = true },
-            new() { Provider = "codex", Model = "gpt-5.4", DisplayName = "GPT-5.4 (Codex OAuth)", IsEnabled = true },
-            new() { Provider = "codex", Model = "gpt-5.4-mini", DisplayName = "GPT-5.4 Mini (Codex OAuth)", IsEnabled = true },
-            new() { Provider = "codex", Model = "gpt-5.3-codex", DisplayName = "GPT-5.3 Codex", IsEnabled = true },
-            new() { Provider = "codex", Model = "gpt-5.3-codex-spark", DisplayName = "GPT-5.3 Codex Spark", IsEnabled = true },
-        };
+        return LlmProviderCatalog.Models
+            .Select(m => new ModelMenuEntry
+            {
+                Provider = m.Provider,
+                Model = m.Model,
+                DisplayName = m.DisplayName,
+                IsEnabled = true,
+            })
+            .ToList();
     }
 
     /// <summary>
     /// Returns a user-friendly display name for the current (provider, model) pair.
     /// </summary>
-    internal static string GetModelDisplayName(string provider, string model)
-    {
-        return (provider, model) switch
-        {
-            ("codex", "gpt-5.5") => "GPT-5.5 (Codex OAuth)",
-            ("codex", "gpt-5.4") => "GPT-5.4 (Codex OAuth)",
-            ("codex", "gpt-5.4-mini") => "GPT-5.4 Mini (Codex OAuth)",
-            ("codex", "gpt-5.3-codex") => "GPT-5.3 Codex",
-            ("codex", "gpt-5.3-codex-spark") => "GPT-5.3 Codex Spark",
-            ("anthropic", "claude-sonnet-4-6") => "Claude Sonnet 4.6",
-            ("anthropic", "claude-haiku-4-5") => "Claude Haiku 4.5",
-            ("anthropic", "claude-opus-4-6") => "Claude Opus 4.6",
-            ("openai", "gpt-5.2") => "GPT-5.2",
-            ("zai", "glm-4.6v") => "GLM-4.6V",
-            ("zai", "glm-4.5v") => "GLM-4.5V",
-            _ => model,
-        };
-    }
+    internal static string GetModelDisplayName(string provider, string model) =>
+        LlmProviderCatalog.DisplayName(provider, model);
 
     private void RefreshModelMenu()
     {
@@ -346,17 +335,17 @@ public partial class App : Application
             && secrets.Exists(SecretsStore.ElevenLabsApiKey);
     }
 
-    private void NormalizeCodexProviderSettings()
+    private void NormalizeProviderSettings()
     {
         if (_settingsStore is null) return;
 
-        if (_settingsStore.LlmProvider != "codex")
-            _settingsStore.LlmProvider = "codex";
+        var provider = LlmProviderCatalog.NormalizeProvider(_settingsStore.LlmProvider);
+        if (_settingsStore.LlmProvider != provider)
+            _settingsStore.LlmProvider = provider;
 
-        var model = _settingsStore.LlmModel;
-        var supported = model is "gpt-5.5" or "gpt-5.4" or "gpt-5.4-mini" or "gpt-5.3-codex" or "gpt-5.3-codex-spark";
-        if (!supported)
-            _settingsStore.LlmModel = "gpt-5.5";
+        var model = LlmProviderCatalog.NormalizeModel(provider, _settingsStore.LlmModel);
+        if (_settingsStore.LlmModel != model)
+            _settingsStore.LlmModel = model;
     }
 
     /// <summary>
