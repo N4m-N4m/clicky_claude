@@ -18,6 +18,70 @@ public class MarkupLiveTests
     private readonly ITestOutputHelper _output;
     public MarkupLiveTests(ITestOutputHelper output) => _output = output;
 
+    /// <summary>
+    /// Regression: the drawing layer used to be raised above the toolbar (it takes
+    /// focus for shortcuts, and again whenever it's drawn on), so its tint swallowed
+    /// every click meant for Done, Clear, Undo and the rest.
+    /// </summary>
+    [Fact]
+    public async Task Toolbar_StaysAboveTheDrawingLayer_WhenTheLayerIsActivated()
+    {
+        if (Environment.GetEnvironmentVariable("CLICKY_LIVE_MARKUP") != "1") return;
+
+        Dispatcher? ui = null;
+        var ready = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            ui = Dispatcher.CurrentDispatcher;
+            ready.Set();
+            Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        ready.Wait();
+
+        MarkupController? markup = null;
+        try
+        {
+            var (toolbarAbove, ownerOk) = await ui!.InvokeAsync(() =>
+            {
+                var bounds = new Rectangle(0, 0,
+                    (int)System.Windows.SystemParameters.PrimaryScreenWidth,
+                    (int)System.Windows.SystemParameters.PrimaryScreenHeight);
+                markup = new MarkupController(() => new[] { (bounds, 1.0, 1.0) });
+                markup.Begin();
+                var (toolbar, layer) = markup.WindowsForTest;
+                // Drawing activates the layer again; that must not cover the toolbar.
+                layer!.Activate();
+                var toolbarHwnd = new System.Windows.Interop.WindowInteropHelper(toolbar!).Handle;
+                var layerHwnd = new System.Windows.Interop.WindowInteropHelper(layer).Handle;
+                return (IsAbove(toolbarHwnd, layerHwnd), toolbar!.Owner == layer);
+            });
+
+            Assert.True(ownerOk, "toolbar is not owned by the drawing layer");
+            Assert.True(toolbarAbove, "toolbar is below the drawing layer, so its buttons can't be clicked");
+        }
+        finally
+        {
+            await ui!.InvokeAsync(() => markup?.Clear());
+            ui.InvokeShutdown();
+        }
+    }
+
+    /// <summary>True when <paramref name="upper"/> comes before <paramref name="lower"/> walking down the z-order.</summary>
+    private static bool IsAbove(IntPtr upper, IntPtr lower)
+    {
+        for (var h = GetWindow(upper, GW_HWNDNEXT); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDNEXT))
+            if (h == lower) return true;
+        return false;
+    }
+
+    private const uint GW_HWNDNEXT = 2;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+
     [Fact]
     public async Task Marks_AppearInClickysScreenshot_AfterDone()
     {

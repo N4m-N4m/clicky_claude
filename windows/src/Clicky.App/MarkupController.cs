@@ -52,7 +52,14 @@ internal sealed class MarkupController
             _windows.Add(window);
         }
 
-        _toolbar = new MarkupToolbarWindow();
+        // Keyboard shortcuts go to the layer under the cursor.
+        var cursor = ClickyWindows.CursorPosition();
+        var focus = _windows.FirstOrDefault(w => w.MonitorBounds.Contains(cursor)) ?? _windows.FirstOrDefault();
+
+        // The toolbar is owned by that layer: Windows keeps an owned window above its
+        // owner, so activating the layer (for keys, or by drawing on it) can never
+        // cover the toolbar and swallow clicks meant for its buttons.
+        _toolbar = new MarkupToolbarWindow { Owner = focus };
         _toolbar.ToolChosen += SetTool;
         _toolbar.UndoRequested += Undo;
         _toolbar.ClearRequested += ClearMarks;
@@ -62,9 +69,6 @@ internal sealed class MarkupController
         _toolbar.PlaceOnCursorMonitor();
         _toolbar.ShowTool(Tool);
 
-        // Keyboard shortcuts go to the layer under the cursor.
-        var cursor = ClickyWindows.CursorPosition();
-        var focus = _windows.FirstOrDefault(w => w.MonitorBounds.Contains(cursor)) ?? _windows.FirstOrDefault();
         if (focus is not null) ClickyWindows.TakeForeground(focus);
         DebugLog.Write($"[MARKUP] begin monitors={_windows.Count}");
     }
@@ -129,6 +133,9 @@ internal sealed class MarkupController
         {
             DrawingAttributes = new DrawingAttributes { Color = MarkupWindow.MarkColor, Width = 4, Height = 4 },
         });
+
+    /// <summary>Test hook: the toolbar and the first drawing layer, for z-order checks.</summary>
+    internal (Window? Toolbar, Window? Layer) WindowsForTest => (_toolbar, _windows.FirstOrDefault());
 
     /// <summary>Same as the toolbar's Done.</summary>
     internal void CompleteForTest() => Done();
