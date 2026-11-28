@@ -20,7 +20,7 @@ This is the open-source version of Clicky for those that want to hack on it, bui
 
 1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude subscription (`claude`, then `/login`).
 2. Install the .NET SDK (8+) and Python 3.10+ with `pip install mcp`.
-3. Run `.\run.cmd`, keep **Claude (your subscription)** in Settings. No API keys needed.
+3. Run `.\publish-dev.ps1 -Shortcuts` once, then start **Clicky** from the Start menu or Desktop. Keep **Claude (your subscription)** in Settings. No API keys needed.
 4. Hold **Ctrl+Alt** and talk, or press **Ctrl+Alt+Space** and type. Switch the box to **Do** to hand Clicky a task.
 
 Voice runs locally (Whisper + Windows voices) unless you add AssemblyAI / ElevenLabs keys.

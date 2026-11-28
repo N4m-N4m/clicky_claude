@@ -28,7 +28,10 @@ the processes it starts).
    `/login` with your Claude account. Check with `claude -p "hi"`.
 2. Install the .NET SDK (8 or newer; the app rolls forward to 9/10) and
    Python 3.10+ with `pip install mcp` (for Clicky's agent tools).
-3. Run `.\run.cmd` from the repository root (or build, see below).
+3. Build the app once: `.\publish-dev.ps1 -Shortcuts`. This creates
+   `dist\Clicky\Clicky.App.exe` plus **Clicky** shortcuts in the Start menu
+   and on the Desktop; start Clicky from those from now on. Re-run the script
+   after pulling changes. (`.\run.cmd` still runs straight from source.)
 4. In the first-run Settings, keep **Claude (your subscription)**. Keys are
    optional: leave them empty to use the free local engines.
 5. Hold **Ctrl+Alt** and talk, or press **Ctrl+Alt+Space** and type.
