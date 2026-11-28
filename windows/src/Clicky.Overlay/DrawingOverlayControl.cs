@@ -163,12 +163,12 @@ public sealed class DrawingOverlayControl : IDisposable
             (screenPoint.Y - overlayBounds.Y) / dpiScaleY);
 
     private static SolidColorBrush AnnotationBrush() =>
-        new(Color.FromArgb(245, 52, 199, 89));
+        new(Color.FromArgb(245, 0xD9, 0x77, 0x57)); // Claude orange, like the cursor
 
     private static System.Windows.Media.Effects.DropShadowEffect Glow() =>
         new()
         {
-            Color = Color.FromRgb(52, 199, 89),
+            Color = Color.FromRgb(0xD9, 0x77, 0x57),
             BlurRadius = 14,
             ShadowDepth = 0,
             Opacity = 0.95,

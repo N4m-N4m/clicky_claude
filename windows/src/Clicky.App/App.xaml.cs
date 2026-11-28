@@ -209,6 +209,14 @@ public partial class App : Application
         _overlayManager.Start();
         _overlayManager.GamerModeEnabled = _settingsStore!.GamerModeEnabled;
 
+        // The follower turns into Claude's spark spinner while Clicky thinks.
+        _companionViewModel!.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CompanionViewModel.VoiceState))
+                Dispatcher.InvokeAsync(() =>
+                    _overlayManager?.SetThinking(_companionViewModel.VoiceState == VoiceState.Processing));
+        };
+
         // Build and start the CompanionManager with current keys/config.
         BuildAndStartCompanionManager();
 

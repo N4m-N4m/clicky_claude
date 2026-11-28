@@ -97,9 +97,18 @@ internal sealed class GuideController : IGuideView, IDisposable
     // ---- IGuideView (called from background threads) ----
 
     public void ShowStep(int number, string instruction, string? detail) =>
-        _ui.InvokeAsync(() => _card.ShowStep(number, instruction, detail));
+        _ui.InvokeAsync(() =>
+        {
+            _overlay?.SetThinking(false);
+            _card.ShowStep(number, instruction, detail);
+        });
 
-    public void ShowStatus(string status) => _ui.InvokeAsync(() => _card.ShowStatus(status));
+    // "Looking…" means Claude is checking the screen: show the thinking spinner meanwhile.
+    public void ShowStatus(string status) => _ui.InvokeAsync(() =>
+    {
+        _overlay?.SetThinking(status.StartsWith("Looking", StringComparison.Ordinal));
+        _card.ShowStatus(status);
+    });
 
     public void PointAt(System.Windows.Point screenPoint, System.Drawing.Rectangle displayBounds, string label) =>
         _ui.InvokeAsync(() =>
@@ -124,6 +133,7 @@ internal sealed class GuideController : IGuideView, IDisposable
 
     public void ShowFinished(string message, bool success) => _ui.InvokeAsync(() =>
     {
+        _overlay?.SetThinking(false);
         _card.ShowFinished(message, success);
         DebugLog.Write($"[GUIDE] finished success={success} steps={_session.CompletedSteps.Count}");
     });

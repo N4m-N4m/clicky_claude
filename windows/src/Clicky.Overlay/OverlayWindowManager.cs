@@ -21,7 +21,7 @@ public sealed class OverlayWindowManager : IDisposable
     private OverlayPointTarget? _lastSequenceTarget;
     private bool _gamerModeEnabled;
     private bool _disposed;
-    // Must exceed BlueCursorControl's max flight + linger + fade path so
+    // Must exceed CompanionCursorControl's max flight + linger + fade path so
     // PointingCompleted can advance multi-target sequences before fallback cleanup.
     private const double PointingReturnSeconds = 6.5;
     private const double SequenceLingerSeconds = 0.75;
@@ -170,6 +170,13 @@ public sealed class OverlayWindowManager : IDisposable
     /// to display configuration changes.
     /// Must be called on the WPF dispatcher thread.
     /// </summary>
+    /// <summary>Shows Claude's thinking spinner as the cursor follower on every monitor (or stops it).</summary>
+    public void SetThinking(bool thinking)
+    {
+        foreach (var overlay in _overlays)
+            overlay.CompanionCursor.SetThinking(thinking);
+    }
+
     public void Start()
     {
         CreateOverlays();
@@ -184,7 +191,7 @@ public sealed class OverlayWindowManager : IDisposable
 
         foreach (var overlay in _overlays)
         {
-            overlay.BlueCursor.SuspendFollowing();
+            overlay.CompanionCursor.SuspendFollowing();
         }
     }
 
@@ -195,7 +202,7 @@ public sealed class OverlayWindowManager : IDisposable
         {
             foreach (var overlay in _overlays)
             {
-                overlay.BlueCursor.SuspendFollowing();
+                overlay.CompanionCursor.SuspendFollowing();
             }
             return;
         }
@@ -205,7 +212,7 @@ public sealed class OverlayWindowManager : IDisposable
 
         foreach (var overlay in _overlays)
         {
-            overlay.BlueCursor.StartFollowing(
+            overlay.CompanionCursor.StartFollowing(
                 overlay.MonitorBounds,
                 overlay.DpiScaleX,
                 overlay.DpiScaleY);
@@ -292,7 +299,7 @@ public sealed class OverlayWindowManager : IDisposable
     {
         foreach (var overlay in _overlays)
         {
-            overlay.BlueCursor.SuspendFollowing();
+            overlay.CompanionCursor.SuspendFollowing();
             overlay.DebugCrosshair.Hide();
         }
 
@@ -332,12 +339,12 @@ public sealed class OverlayWindowManager : IDisposable
 
         if (_activePointingOverlay is not null)
         {
-            _activePointingOverlay.BlueCursor.PointingCompleted -= OnPointingCompleted;
+            _activePointingOverlay.CompanionCursor.PointingCompleted -= OnPointingCompleted;
         }
 
         _activePointingOverlay = target;
-        target.BlueCursor.PointingCompleted += OnPointingCompleted;
-        target.BlueCursor.FlyTo(
+        target.CompanionCursor.PointingCompleted += OnPointingCompleted;
+        target.CompanionCursor.FlyTo(
             screenPoint,
             target.MonitorBounds,
             target.DpiScaleX,
@@ -387,10 +394,10 @@ public sealed class OverlayWindowManager : IDisposable
 
         if (_activePointingOverlay is not null)
         {
-            _activePointingOverlay.BlueCursor.PointingCompleted -= OnPointingCompleted;
+            _activePointingOverlay.CompanionCursor.PointingCompleted -= OnPointingCompleted;
             if (forceHideActivePoint)
             {
-                _activePointingOverlay.BlueCursor.SuspendFollowing();
+                _activePointingOverlay.CompanionCursor.SuspendFollowing();
             }
             _activePointingOverlay = null;
         }
@@ -457,7 +464,7 @@ public sealed class OverlayWindowManager : IDisposable
 
         if (_activePointingOverlay is not null)
         {
-            _activePointingOverlay.BlueCursor.PointingCompleted -= OnPointingCompleted;
+            _activePointingOverlay.CompanionCursor.PointingCompleted -= OnPointingCompleted;
             _activePointingOverlay = null;
         }
 

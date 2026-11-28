@@ -9,16 +9,18 @@ using System.Windows.Threading;
 namespace Clicky.Overlay;
 
 /// <summary>
-/// A blue glowing triangle cursor with speech bubble that follows the OS cursor
-/// and can fly to a target point.
-/// Mirrors <c>BlueCursorView</c> from the Mac reference (OverlayWindow.swift).
+/// Clicky's companion cursor: a Claude-orange glowing triangle with a speech
+/// bubble that follows the OS cursor and can fly to a target point.
+/// Started from <c>BlueCursorView</c> in the Mac reference (OverlayWindow.swift).
 ///
-/// The triangle is 16×16 DIPs, colored #3380FF with a glow (DropShadowEffect).
-/// FlyTo animates along a quadratic Bézier arc with smoothstep easing,
-/// scale pulsing, and rotation toward the direction of travel.
-/// After arrival, a speech bubble pops in and the cursor lingers ~3 s before fading out.
+/// The triangle is 16×16 DIPs in Claude orange (#D97757) with a soft glow.
+/// FlyTo animates along a quadratic Bézier arc with smoothstep easing, a gentle
+/// scale swell and rotation toward the direction of travel. On arrival the
+/// bubble fades and settles in (no bounce), lingers ~3 s, then fades out.
+/// While Clicky is thinking, the follower becomes Claude's spark spinner
+/// (· ✢ ✳ ✶ ✻ ✽), so the state is visible right next to the mouse.
 /// </summary>
-public sealed class BlueCursorControl : IDisposable
+public sealed class CompanionCursorControl : IDisposable
 {
     // ── Constants matching Mac reference ──────────────────────────────
 
@@ -26,8 +28,23 @@ public sealed class BlueCursorControl : IDisposable
     internal const double TriangleSize = 16.0;
     internal const double FollowScale = 0.85;
 
-    /// <summary>Blue accent color #3380FF.</summary>
-    internal static readonly Color AccentColor = Color.FromRgb(0x33, 0x80, 0xFF);
+    /// <summary>Claude orange #D97757: the cursor, its glow and the spinner.</summary>
+    internal static readonly Color AccentColor = Color.FromRgb(0xD9, 0x77, 0x57);
+
+    /// <summary>
+    /// Darker Claude orange #C15F3C for the bubble: white 11 px text on
+    /// #D97757 is too low-contrast to read comfortably.
+    /// </summary>
+    internal static readonly Color BubbleColor = Color.FromRgb(0xC1, 0x5F, 0x3C);
+
+    /// <summary>The spinner frames Claude Code uses while thinking (played forward, then back).</summary>
+    internal static readonly string[] SparkFrames = { "·", "✢", "✳", "✶", "✻", "✽" };
+
+    /// <summary>Time per spinner frame.</summary>
+    internal const double SparkFrameSeconds = 0.12;
+
+    /// <summary>Peak extra scale mid-flight (was 0.3: calmer, less bouncy).</summary>
+    internal const double FlightSwell = 0.15;
 
     /// <summary>Static glow blur radius.</summary>
     private const double BaseGlowRadius = 8.0;
@@ -65,6 +82,11 @@ public sealed class BlueCursorControl : IDisposable
     private readonly Border _bubbleBorder;
     private readonly TextBlock _bubbleText;
     private readonly DropShadowEffect _bubbleGlow;
+    private readonly TextBlock _spark;
+    private readonly TranslateTransform _sparkTranslate;
+    private DispatcherTimer? _sparkTimer;
+    private int _sparkStep;
+    private bool _thinking;
 
     // Transforms applied to the triangle
     private readonly TranslateTransform _translateTransform;
@@ -102,7 +124,7 @@ public sealed class BlueCursorControl : IDisposable
     private double _currentLingerSeconds = LingerSeconds;
     private double _currentFadeOutSeconds = FadeOutSeconds;
 
-    public BlueCursorControl()
+    public CompanionCursorControl()
     {
         // Build the triangle shape (equilateral, pointing up)
         var height = TriangleSize * Math.Sqrt(3.0) / 2.0;
@@ -151,7 +173,7 @@ public sealed class BlueCursorControl : IDisposable
 
         _bubbleGlow = new DropShadowEffect
         {
-            Color = AccentColor,
+            Color = BubbleColor,
             BlurRadius = 6,
             ShadowDepth = 0,
             Opacity = 0.5
@@ -159,7 +181,7 @@ public sealed class BlueCursorControl : IDisposable
 
         _bubbleBorder = new Border
         {
-            Background = new SolidColorBrush(AccentColor),
+            Background = new SolidColorBrush(BubbleColor),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 4, 8, 4),
             Child = _bubbleText,
@@ -181,8 +203,77 @@ public sealed class BlueCursorControl : IDisposable
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false
         };
+        // Claude spark spinner, shown in place of the triangle while thinking.
+        _sparkTranslate = new TranslateTransform(0, 0);
+        _spark = new TextBlock
+        {
+            Text = SparkFrames[0],
+            FontFamily = new FontFamily("Segoe UI Symbol"),
+            FontSize = 20,
+            Foreground = new SolidColorBrush(AccentColor),
+            Width = 24,
+            Height = 24,
+            TextAlignment = TextAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            RenderTransform = _sparkTranslate,
+            Effect = new DropShadowEffect { Color = AccentColor, BlurRadius = BaseGlowRadius, ShadowDepth = 0, Opacity = 0.9 },
+        };
+
         _canvas.Children.Add(_triangle);
+        _canvas.Children.Add(_spark);
         _canvas.Children.Add(_bubbleBorder);
+    }
+
+    /// <summary>True while the follower shows the thinking spinner.</summary>
+    public bool IsThinking => _thinking;
+
+    /// <summary>
+    /// Shows Claude's spark spinner next to the mouse while Clicky thinks, and
+    /// the triangle again when it is done. Flights always use the triangle,
+    /// because its tip is what points.
+    /// </summary>
+    public void SetThinking(bool thinking)
+    {
+        if (_thinking == thinking) return;
+        _thinking = thinking;
+        if (thinking && !_isPointing)
+        {
+            _sparkStep = 0;
+            _spark.Text = SparkFrames[0];
+            _sparkTimer ??= CreateSparkTimer();
+            _sparkTimer.Start();
+        }
+        else
+        {
+            _sparkTimer?.Stop();
+        }
+        ApplyThinkingVisual();
+    }
+
+    private DispatcherTimer CreateSparkTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromSeconds(SparkFrameSeconds) };
+        timer.Tick += (_, _) =>
+        {
+            _sparkStep++;
+            _spark.Text = SparkFrames[SparkFrameIndex(_sparkStep)];
+        };
+        return timer;
+    }
+
+    /// <summary>Frame for a step: 0,1,…,5,4,…,1,0,1,… (ping-pong like Claude Code).</summary>
+    internal static int SparkFrameIndex(int step)
+    {
+        var period = (SparkFrames.Length - 1) * 2;
+        var p = step % period;
+        return p < SparkFrames.Length ? p : period - p;
+    }
+
+    private void ApplyThinkingVisual()
+    {
+        var showSpark = _thinking && !_isPointing;
+        _spark.Visibility = showSpark ? Visibility.Visible : Visibility.Collapsed;
+        _triangle.Visibility = showSpark ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>The root UIElement to add to the overlay window.</summary>
@@ -266,6 +357,8 @@ public sealed class BlueCursorControl : IDisposable
         StopAllAnimations();
         StopFollowTimer();
         _isPointing = true;
+        _sparkTimer?.Stop();
+        ApplyThinkingVisual();
         _currentLingerSeconds = lingerSeconds ?? LingerSeconds;
         _currentFadeOutSeconds = fadeOutSeconds ?? FadeOutSeconds;
 
@@ -360,6 +453,7 @@ public sealed class BlueCursorControl : IDisposable
         _disposed = true;
         StopFollowTimer();
         StopAllAnimations();
+        _sparkTimer?.Stop();
     }
 
     // ── Animation tick handlers ──────────────────────────────────────
@@ -379,8 +473,8 @@ public sealed class BlueCursorControl : IDisposable
         var tangent = EvaluateBezierTangent(t);
         var angle = Math.Atan2(tangent.Y, tangent.X) * (180.0 / Math.PI) + 90.0;
 
-        // Scale pulse: 1.0 + sin(π·progress) × 0.3
-        var scale = 1.0 + Math.Sin(linearProgress * Math.PI) * 0.3;
+        // Gentle swell: 1.0 + sin(π·progress) × 0.15
+        var scale = 1.0 + Math.Sin(linearProgress * Math.PI) * FlightSwell;
 
         // Dynamic glow: 8 + (scale − 1.0) × 20
         _triangleGlow.BlurRadius = BaseGlowRadius + (scale - 1.0) * 20.0;
@@ -408,31 +502,23 @@ public sealed class BlueCursorControl : IDisposable
         _bubbleTranslate.X = _translateTransform.X + 10;
         _bubbleTranslate.Y = _translateTransform.Y + 18;
 
-        // Pop-in: start at 0.5× scale, animate to 1.0×
-        _bubbleScale.ScaleX = 0.5;
-        _bubbleScale.ScaleY = 0.5;
+        // Settle in: fade up from 92 % scale with a soft ease-out (no bounce).
+        _bubbleScale.ScaleX = 0.92;
+        _bubbleScale.ScaleY = 0.92;
+        _bubbleBorder.Opacity = 0;
         _bubbleBorder.Visibility = Visibility.Visible;
 
-        // Animate bubble scale with spring-like ease (approximated with DecelerateEase)
-        var scaleXAnim = new DoubleAnimation(0.5, 1.0, TimeSpan.FromSeconds(0.4))
-        {
-            EasingFunction = new ElasticEase
-            {
-                Oscillations = 1,
-                Springiness = 8,
-                EasingMode = EasingMode.EaseOut
-            }
-        };
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var settle = TimeSpan.FromSeconds(0.28);
+        var scaleXAnim = new DoubleAnimation(0.92, 1.0, settle) { EasingFunction = ease };
         var scaleYAnim = scaleXAnim.Clone();
-
         _bubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
         _bubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
+        _bubbleBorder.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, settle) { EasingFunction = ease });
 
-        // Bubble glow pop
-        _bubbleGlow.BlurRadius = 22;
-        _bubbleGlow.Opacity = 1.5;
-        var glowBlurAnim = new DoubleAnimation(22, 6, TimeSpan.FromSeconds(0.4));
-        var glowOpacityAnim = new DoubleAnimation(1.0, 0.5, TimeSpan.FromSeconds(0.4));
+        // Soft glow that settles with it
+        var glowBlurAnim = new DoubleAnimation(14, 6, settle) { EasingFunction = ease };
+        var glowOpacityAnim = new DoubleAnimation(0.8, 0.5, settle) { EasingFunction = ease };
         _bubbleGlow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, glowBlurAnim);
         _bubbleGlow.BeginAnimation(DropShadowEffect.OpacityProperty, glowOpacityAnim);
     }
@@ -475,6 +561,8 @@ public sealed class BlueCursorControl : IDisposable
         _isVisible = false;
         _isPointing = false;
         _bubbleBorder.Visibility = Visibility.Collapsed;
+        if (_thinking) _sparkTimer?.Start();
+        ApplyThinkingVisual();
         PointingCompleted?.Invoke(this, EventArgs.Empty);
 
         if (_followingRequested && !_followingSuspended)
@@ -516,6 +604,9 @@ public sealed class BlueCursorControl : IDisposable
     {
         _translateTransform.X = pos.X;
         _translateTransform.Y = pos.Y;
+        // The spark sits where the triangle would (centred on it).
+        _sparkTranslate.X = pos.X + TriangleSize / 2.0 - 12;
+        _sparkTranslate.Y = pos.Y + TriangleSize / 2.0 - 12;
         _rotateTransform.Angle = angleDeg;
         _scaleTransform.ScaleX = scale;
         _scaleTransform.ScaleY = scale;
@@ -598,6 +689,8 @@ public sealed class BlueCursorControl : IDisposable
         _canvas.BeginAnimation(UIElement.OpacityProperty, null);
         _bubbleScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         _bubbleScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        _bubbleBorder.BeginAnimation(UIElement.OpacityProperty, null);
+        _bubbleBorder.Opacity = 1;
         _bubbleGlow.BeginAnimation(DropShadowEffect.BlurRadiusProperty, null);
         _bubbleGlow.BeginAnimation(DropShadowEffect.OpacityProperty, null);
     }
