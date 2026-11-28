@@ -172,6 +172,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// <summary>Raised when a spoken request starts with "task" or "agent": the task text.</summary>
     public event Action<string>? AgentTaskRequested;
 
+    /// <summary>Raised when a spoken request asks for a guide ("walk me through …"): the goal.</summary>
+    public event Action<string>? GuideRequested;
+
+    /// <summary>Raised (UI thread) on AltGr + Right Win: start drawing on the screen.</summary>
+    public event EventHandler? MarkupRequested;
+
     private readonly bool _voiceInputAvailable;
     private readonly bool _speechOutputAvailable;
 
@@ -259,6 +265,11 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             case ShortcutTransition.TypePromptRequested:
                 HandleTypePromptRequested();
                 break;
+            case ShortcutTransition.MarkupRequested:
+                DropRecordingForOtherInput();
+                DebugLog.Write("[TYPE] markup requested");
+                MarkupRequested?.Invoke(this, EventArgs.Empty);
+                break;
         }
     }
 
@@ -331,6 +342,14 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// </summary>
     private void HandleTypePromptRequested()
     {
+        DropRecordingForOtherInput();
+        DebugLog.Write("[TYPE] typed prompt requested");
+        TypedPromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>A key combination meant something other than talking: discard the recording it started.</summary>
+    private void DropRecordingForOtherInput()
+    {
         _viewModel.IsShortcutPressed = false;
 
         if (_viewModel.VoiceState == VoiceState.Listening)
@@ -345,8 +364,6 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
         ClearCaptureOnPress();
         _overlayManager?.ResumeCursorFollowing();
-        DebugLog.Write("[TYPE] typed prompt requested");
-        TypedPromptRequested?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -354,12 +371,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// same pipeline as a voice turn runs. With <paramref name="speak"/> false
     /// the reply is only shown as text.
     /// </summary>
-    public void SubmitTypedPrompt(string text, bool speak)
+    public void SubmitTypedPrompt(string text, bool speak, MarkupSummary? markup = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         ClearCaptureOnPress();
-        DebugLog.Write($"[TYPE] typed prompt submitted chars={text.Length} speak={speak}");
-        SendTranscriptToClaudeWithScreenshot(text.Trim(), speak: speak, typed: true);
+        DebugLog.Write($"[TYPE] typed prompt submitted chars={text.Length} speak={speak} marks={markup?.Describe() ?? "none"}");
+        SendTranscriptToClaudeWithScreenshot(text.Trim(), speak: speak, typed: true, markup: markup);
     }
 
     private async Task StartRecordingAsync(CancellationToken ct)
@@ -495,6 +512,15 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             }
 
             // Send transcript to Claude with screenshots
+            if (GuideRequested is not null && VoiceTaskRouter.TryExtractGuide(transcript, out var goal))
+            {
+                ClearCaptureOnPress();
+                DebugLog.Write($"[VOICE] routed to guide chars={goal.Length}");
+                await _dispatcher.InvokeAsync(() => _viewModel.VoiceState = VoiceState.Idle);
+                GuideRequested.Invoke(goal);
+                return;
+            }
+
             if (AgentTaskRequested is not null && VoiceTaskRouter.TryExtractTask(transcript, out var task))
             {
                 ClearCaptureOnPress();
@@ -523,7 +549,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// Captures screenshots, sends transcript + images to Claude, streams response,
     /// then plays TTS. Mirrors <c>sendTranscriptToClaudeWithScreenshot</c> on Mac.
     /// </summary>
-    internal void SendTranscriptToClaudeWithScreenshot(string transcript, bool speak = true, bool typed = false)
+    internal void SendTranscriptToClaudeWithScreenshot(string transcript, bool speak = true, bool typed = false, MarkupSummary? markup = null)
     {
         CancelCurrentResponse();
         var speakReply = speak && _speechOutputAvailable;
@@ -602,6 +628,9 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                     ScreenshotPixelWidth = s.ScreenshotPixelWidth,
                     ScreenshotPixelHeight = s.ScreenshotPixelHeight,
                 }).ToList();
+
+                if (markup is { IsEmpty: false })
+                    llmUserText += MarkupContext.Describe(markup, screens);
 
                 // Build history snapshot for the API call
                 var historySnapshot = _conversationHistory.ToList();

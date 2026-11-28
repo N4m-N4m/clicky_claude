@@ -17,4 +17,11 @@ public enum ShortcutTransition
     /// modifier has been let go.
     /// </summary>
     TypePromptRequested,
+
+    /// <summary>
+    /// AltGr + Right Windows: the user wants to draw on / select parts of the
+    /// screen before asking. Like <see cref="TypePromptRequested"/>, any chord
+    /// in progress counts as released (AltGr reports as Ctrl+Alt).
+    /// </summary>
+    MarkupRequested,
 }

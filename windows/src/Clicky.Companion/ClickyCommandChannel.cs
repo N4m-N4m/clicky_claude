@@ -35,6 +35,9 @@ public sealed class ClickyCommandChannel : IDisposable
     /// </summary>
     public const string Confirm = "confirm";
 
+    /// <summary>Start a step-by-step guide (Text = what the user wants to learn to do).</summary>
+    public const string Guide = "guide";
+
     private readonly string _pipeName;
     private readonly Func<ClickyCommand, Task<string?>> _handle;
     private readonly CancellationTokenSource _cts = new();
@@ -161,6 +164,8 @@ public sealed class ClickyCommandChannel : IDisposable
                     return new ClickyCommand(Prompt, args[i + 1], speak);
                 case "--task" when i + 1 < args.Count:
                     return new ClickyCommand(Task, args[i + 1]);
+                case "--guide" when i + 1 < args.Count:
+                    return new ClickyCommand(Guide, args[i + 1], speak);
             }
         }
         return null;

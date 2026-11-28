@@ -35,6 +35,7 @@ public sealed class PushToTalkShortcutEngine
     private bool _wasPressed;
     private bool _suppressUntilReleased;
     private bool _rightWinHeld;
+    private bool _rightAlt;
 
     /// <summary>
     /// When true, the right Windows key is Clicky's: a press opens the typed
@@ -66,7 +67,16 @@ public sealed class PushToTalkShortcutEngine
             // Fire once per press; holding the key auto-repeats key-down.
             var first = isKeyDown && !_rightWinHeld;
             _rightWinHeld = isKeyDown;
-            return first ? ShortcutTransition.TypePromptRequested : ShortcutTransition.None;
+            if (!first) return ShortcutTransition.None;
+
+            // AltGr (reported as Left Ctrl + Right Alt) + Right Win = markup.
+            if (_rightAlt)
+            {
+                _wasPressed = false;           // AltGr satisfied Ctrl+Alt: drop that chord
+                _suppressUntilReleased = true; // and don't re-fire it until keys are up
+                return ShortcutTransition.MarkupRequested;
+            }
+            return ShortcutTransition.TypePromptRequested;
         }
 
         if (virtualKeyCode == VK_SPACE && isKeyDown && _wasPressed)
@@ -119,6 +129,7 @@ public sealed class PushToTalkShortcutEngine
         _wasPressed = false;
         _suppressUntilReleased = false;
         _rightWinHeld = false;
+        _rightAlt = false;
     }
 
     private bool UpdateModifierState(int vk, bool down)
@@ -130,8 +141,11 @@ public sealed class PushToTalkShortcutEngine
                 _ctrl = down;
                 return true;
             case VK_LMENU:
+                _alt = down;
+                return true;
             case VK_RMENU:
                 _alt = down;
+                _rightAlt = down;
                 return true;
             case VK_LSHIFT:
             case VK_RSHIFT:

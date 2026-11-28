@@ -123,7 +123,8 @@ public sealed class GlobalPushToTalkHook : IDisposable
                 // The Space of Ctrl+Alt+Space and the right Windows key open
                 // Clicky's prompt box; swallow them (down and up) so the focused
                 // app gets no space and Windows opens no Start menu or search.
-                if (transition == ShortcutTransition.TypePromptRequested || _engine.ShouldSwallow((int)data.vkCode))
+                if (transition is ShortcutTransition.TypePromptRequested or ShortcutTransition.MarkupRequested
+                    || _engine.ShouldSwallow((int)data.vkCode))
                     return (IntPtr)1;
             }
         }
