@@ -76,6 +76,13 @@ public class SettingsStore
         set { lock (_lock) { _data.SpeechOutput = value; Save(); } }
     }
 
+    /// <summary>The right Windows key opens the typed prompt instead of Start/search.</summary>
+    public bool RightWinOpensPrompt
+    {
+        get { lock (_lock) return _data.RightWinOpensPrompt; }
+        set { lock (_lock) { _data.RightWinOpensPrompt = value; Save(); } }
+    }
+
     /// <summary>Claude Code model alias for agent tasks ("opus", "sonnet", "haiku").</summary>
     public string AgentModel
     {
@@ -154,6 +161,9 @@ public class SettingsStore
 
         [JsonPropertyName("agentModel")]
         public string AgentModel { get; set; } = "opus";
+
+        [JsonPropertyName("rightWinOpensPrompt")]
+        public bool RightWinOpensPrompt { get; set; } = true;
 
         [JsonPropertyName("speechInput")]
         public string SpeechInput { get; set; } = SpeechServices.Auto;

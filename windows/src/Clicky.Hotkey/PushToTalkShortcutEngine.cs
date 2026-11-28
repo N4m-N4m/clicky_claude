@@ -34,6 +34,17 @@ public sealed class PushToTalkShortcutEngine
     private bool _win;
     private bool _wasPressed;
     private bool _suppressUntilReleased;
+    private bool _rightWinHeld;
+
+    /// <summary>
+    /// When true, the right Windows key is Clicky's: a press opens the typed
+    /// prompt and the key never reaches Windows (no Start menu or search).
+    /// The left Windows key is unaffected.
+    /// </summary>
+    public bool RightWinOpensPrompt { get; set; }
+
+    /// <summary>True when the hook must swallow this key so Windows never sees it.</summary>
+    public bool ShouldSwallow(int virtualKeyCode) => RightWinOpensPrompt && virtualKeyCode == VK_RWIN;
 
     public PushToTalkShortcutEngine(PushToTalkShortcut chord)
     {
@@ -50,6 +61,14 @@ public sealed class PushToTalkShortcutEngine
     /// <param name="isKeyDown">True for WM_KEYDOWN / WM_SYSKEYDOWN, false for WM_KEYUP / WM_SYSKEYUP.</param>
     public ShortcutTransition Process(int virtualKeyCode, bool isKeyDown)
     {
+        if (RightWinOpensPrompt && virtualKeyCode == VK_RWIN)
+        {
+            // Fire once per press; holding the key auto-repeats key-down.
+            var first = isKeyDown && !_rightWinHeld;
+            _rightWinHeld = isKeyDown;
+            return first ? ShortcutTransition.TypePromptRequested : ShortcutTransition.None;
+        }
+
         if (virtualKeyCode == VK_SPACE && isKeyDown && _wasPressed)
         {
             _wasPressed = false;
@@ -99,6 +118,7 @@ public sealed class PushToTalkShortcutEngine
         _ctrl = _alt = _shift = _win = false;
         _wasPressed = false;
         _suppressUntilReleased = false;
+        _rightWinHeld = false;
     }
 
     private bool UpdateModifierState(int vk, bool down)

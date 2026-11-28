@@ -604,6 +604,36 @@
             <!-- Separator -->
             <Border Height="0.5" Background="{StaticResource BorderSubtle}" Margin="0,0,0,16" />
 
+            <!-- Keyboard -->
+            <TextBlock Text="KEYBOARD"
+                       FontSize="10" FontWeight="SemiBold"
+                       Foreground="{StaticResource TextTertiary}"
+                       Margin="0,0,0,12" />
+
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                    <TextBlock Text="Right Windows key opens Clicky"
+                               FontSize="13" FontWeight="Medium"
+                               Foreground="{StaticResource TextSecondary}" />
+                    <TextBlock Text="It no longer opens Start or search. The left Windows key is unchanged."
+                               FontSize="11"
+                               Foreground="{StaticResource TextTertiary}"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+                <CheckBox Grid.Column="1"
+                          x:Name="RightWinCheck"
+                          VerticalAlignment="Center"
+                          IsChecked="{Binding RightWinOpensPrompt, Mode=TwoWay}" />
+            </Grid>
+
+            <!-- Separator -->
+            <Border Height="0.5" Background="{StaticResource BorderSubtle}" Margin="0,0,0,16" />
+
             <!-- Gamer mode -->
             <TextBlock Text="GAMER MODE"
                        FontSize="10" FontWeight="SemiBold"

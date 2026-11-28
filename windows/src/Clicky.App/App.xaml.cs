@@ -191,7 +191,10 @@ public partial class App : Application
         }, DispatcherPriority.Loaded);
 
         // Install the global push-to-talk hook on the dispatcher thread.
-        _pushToTalkHook = new GlobalPushToTalkHook(_companionViewModel!.PushToTalkShortcut);
+        _pushToTalkHook = new GlobalPushToTalkHook(_companionViewModel!.PushToTalkShortcut)
+        {
+            RightWinOpensPrompt = _settingsStore!.RightWinOpensPrompt,
+        };
         _pushToTalkHook.Start();
 
         // Create transparent overlay windows for each monitor (US-011).
@@ -635,6 +638,8 @@ public partial class App : Application
             _companionViewModel.GamerModeEnabled = _settingsStore.GamerModeEnabled;
         if (_overlayManager is not null && _settingsStore is not null)
             _overlayManager.GamerModeEnabled = _settingsStore.GamerModeEnabled;
+        if (_pushToTalkHook is not null && _settingsStore is not null)
+            _pushToTalkHook.RightWinOpensPrompt = _settingsStore.RightWinOpensPrompt;
         BuildAndStartCompanionManager();
 
         // Update model display and refresh menu (keys may have changed).

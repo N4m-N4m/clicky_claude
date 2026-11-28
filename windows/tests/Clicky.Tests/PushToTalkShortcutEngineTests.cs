@@ -146,4 +146,43 @@ public class PushToTalkShortcutEngineTests
         Assert.Equal(ShortcutTransition.None,
             engine.Process(PushToTalkShortcutEngine.VK_SPACE, isKeyDown: true));
     }
+
+    [Fact]
+    public void RightWin_OpensPromptOncePerPress_AndIsSwallowed()
+    {
+        var engine = new PushToTalkShortcutEngine(PushToTalkShortcut.ControlAlt) { RightWinOpensPrompt = true };
+
+        Assert.True(engine.ShouldSwallow(PushToTalkShortcutEngine.VK_RWIN));
+        Assert.False(engine.ShouldSwallow(PushToTalkShortcutEngine.VK_LWIN));
+
+        Assert.Equal(ShortcutTransition.TypePromptRequested,
+            engine.Process(PushToTalkShortcutEngine.VK_RWIN, isKeyDown: true));
+        // Auto-repeat while held does not open it again.
+        Assert.Equal(ShortcutTransition.None, engine.Process(PushToTalkShortcutEngine.VK_RWIN, isKeyDown: true));
+        Assert.Equal(ShortcutTransition.None, engine.Process(PushToTalkShortcutEngine.VK_RWIN, isKeyDown: false));
+        // Next press opens it again.
+        Assert.Equal(ShortcutTransition.TypePromptRequested,
+            engine.Process(PushToTalkShortcutEngine.VK_RWIN, isKeyDown: true));
+    }
+
+    [Fact]
+    public void RightWin_IsANormalKey_WhenTheOptionIsOff()
+    {
+        var engine = new PushToTalkShortcutEngine(PushToTalkShortcut.WinAlt);
+
+        Assert.False(engine.ShouldSwallow(PushToTalkShortcutEngine.VK_RWIN));
+        engine.Process(PushToTalkShortcutEngine.VK_RWIN, isKeyDown: true);
+        Assert.Equal(ShortcutTransition.Pressed,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
+    }
+
+    [Fact]
+    public void LeftWin_StillWorksForWinAltChord_WhenRightWinOpensPrompt()
+    {
+        var engine = new PushToTalkShortcutEngine(PushToTalkShortcut.WinAlt) { RightWinOpensPrompt = true };
+
+        engine.Process(PushToTalkShortcutEngine.VK_LWIN, isKeyDown: true);
+        Assert.Equal(ShortcutTransition.Pressed,
+            engine.Process(PushToTalkShortcutEngine.VK_LMENU, isKeyDown: true));
+    }
 }

@@ -92,6 +92,7 @@ public partial class PromptBoxWindow : Window
         ShowActivated = activate;
         if (!IsVisible) Show();
         if (!activate) return;
+        TakeForeground();
         Activate();
         PromptInput.Focus();
         PromptInput.SelectAll();
@@ -243,6 +244,50 @@ public partial class PromptBoxWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+    /// <summary>
+    /// Opened from a global key (swallowed, so Windows doesn't count it as input
+    /// to Clicky), the box would otherwise appear without keyboard focus.
+    /// Briefly sharing the foreground window's input state lets it take focus.
+    /// </summary>
+    private void TakeForeground()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd) return;
+
+        var foregroundThread = GetWindowThreadProcessId(foreground, IntPtr.Zero);
+        var ownThread = GetCurrentThreadId();
+        var attached = foregroundThread != 0 && foregroundThread != ownThread
+            && AttachThreadInput(ownThread, foregroundThread, true);
+        try
+        {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(ownThread, foregroundThread, false);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);

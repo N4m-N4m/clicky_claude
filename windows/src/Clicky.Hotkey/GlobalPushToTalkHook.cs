@@ -43,6 +43,13 @@ public sealed class GlobalPushToTalkHook : IDisposable
         });
     }
 
+    /// <summary>Right Windows key opens the typed prompt and never reaches Windows.</summary>
+    public bool RightWinOpensPrompt
+    {
+        get => _engine.RightWinOpensPrompt;
+        set => _engine.RightWinOpensPrompt = value;
+    }
+
     /// <summary>Read transitions as they happen. Safe to await from any thread.</summary>
     public ChannelReader<ShortcutTransition> Transitions => _channel.Reader;
 
@@ -113,9 +120,10 @@ public sealed class GlobalPushToTalkHook : IDisposable
                     _channel.Writer.TryWrite(transition);
                 }
 
-                // The Space of Ctrl+Alt+Space opens Clicky's prompt box; swallow
-                // it so the focused app doesn't also receive a space.
-                if (transition == ShortcutTransition.TypePromptRequested)
+                // The Space of Ctrl+Alt+Space and the right Windows key open
+                // Clicky's prompt box; swallow them (down and up) so the focused
+                // app gets no space and Windows opens no Start menu or search.
+                if (transition == ShortcutTransition.TypePromptRequested || _engine.ShouldSwallow((int)data.vkCode))
                     return (IntPtr)1;
             }
         }

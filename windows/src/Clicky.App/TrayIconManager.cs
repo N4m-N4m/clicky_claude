@@ -110,7 +110,7 @@ public sealed class TrayIconManager : IDisposable
         var openItem = new MenuItem { Header = "Open" };
         openItem.Click += (_, _) => TrayIconClicked?.Invoke(this, EventArgs.Empty);
 
-        var askItem = new MenuItem { Header = "Ask…", InputGestureText = "Ctrl+Alt+Space" };
+        var askItem = new MenuItem { Header = "Ask…", InputGestureText = "Right Win / Ctrl+Alt+Space" };
         askItem.Click += (_, _) => AskRequested?.Invoke(this, EventArgs.Empty);
 
         var settingsItem = new MenuItem { Header = "Settings..." };

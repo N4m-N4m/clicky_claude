@@ -37,6 +37,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string _selectedMicrophoneDeviceId = AudioDevices.DefaultDeviceId;
     private string _selectedSpeakerDeviceId = AudioDevices.DefaultDeviceId;
     private bool _gamerModeEnabled;
+    private bool _rightWinOpensPrompt = true;
     private string _speechInput = SpeechServices.Auto;
     private string _speechOutput = SpeechServices.Auto;
 
@@ -139,6 +140,18 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             if (_gamerModeEnabled == value) return;
             _gamerModeEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>The right Windows key opens Clicky's prompt box (and no longer opens Start).</summary>
+    public bool RightWinOpensPrompt
+    {
+        get => _rightWinOpensPrompt;
+        set
+        {
+            if (_rightWinOpensPrompt == value) return;
+            _rightWinOpensPrompt = value;
             OnPropertyChanged();
         }
     }
@@ -548,6 +561,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _settingsStore.MicrophoneDeviceId = _selectedMicrophoneDeviceId;
         _settingsStore.SpeakerDeviceId = _selectedSpeakerDeviceId;
         _settingsStore.GamerModeEnabled = _gamerModeEnabled;
+        _settingsStore.RightWinOpensPrompt = _rightWinOpensPrompt;
         _settingsStore.SpeechInput = _speechInput;
         _settingsStore.SpeechOutput = _speechOutput;
 
@@ -764,6 +778,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _selectedMicrophoneDeviceId = ResolveSavedDeviceId(_settingsStore.MicrophoneDeviceId, MicrophoneDevices);
         _selectedSpeakerDeviceId = ResolveSavedDeviceId(_settingsStore.SpeakerDeviceId, SpeakerDevices);
         _gamerModeEnabled = _settingsStore.GamerModeEnabled;
+        _rightWinOpensPrompt = _settingsStore.RightWinOpensPrompt;
         _speechInput = _settingsStore.SpeechInput;
         _speechOutput = _settingsStore.SpeechOutput;
 
