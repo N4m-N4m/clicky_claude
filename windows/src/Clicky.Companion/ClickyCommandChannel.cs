@@ -35,6 +35,9 @@ public sealed class ClickyCommandChannel : IDisposable
     /// </summary>
     public const string Confirm = "confirm";
 
+    /// <summary>Start drawing on / selecting parts of the screen.</summary>
+    public const string Mark = "mark";
+
     /// <summary>Start a step-by-step guide (Text = what the user wants to learn to do).</summary>
     public const string Guide = "guide";
 
@@ -160,6 +163,8 @@ public sealed class ClickyCommandChannel : IDisposable
             {
                 case "--ask":
                     return new ClickyCommand(Ask);
+                case "--mark":
+                    return new ClickyCommand(Mark);
                 case "--prompt" when i + 1 < args.Count:
                     return new ClickyCommand(Prompt, args[i + 1], speak);
                 case "--task" when i + 1 < args.Count:

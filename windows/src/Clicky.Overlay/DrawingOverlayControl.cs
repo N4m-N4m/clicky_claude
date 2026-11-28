@@ -33,7 +33,8 @@ public sealed class DrawingOverlayControl : IDisposable
         IReadOnlyList<OverlayAnnotationTarget> annotations,
         System.Drawing.Rectangle overlayBounds,
         double dpiScaleX,
-        double dpiScaleY)
+        double dpiScaleY,
+        bool persistent = false)
     {
         Clear();
 
@@ -54,6 +55,9 @@ public sealed class DrawingOverlayControl : IDisposable
 
         _canvas.Visibility = Visibility.Visible;
         _canvas.Opacity = 1.0;
+
+        // Guide rings stay until the step changes; AI callouts fade after a few seconds.
+        if (persistent) return;
 
         _clearTimer = new DispatcherTimer
         {

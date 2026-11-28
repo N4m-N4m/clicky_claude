@@ -48,6 +48,8 @@ the user environment variable `CLAUDE_CODE_OAUTH_TOKEN`.
 | Ask about your screen by voice | Hold **Ctrl+Alt**, talk, release |
 | Ask by typing | **Ctrl+Alt+Space** (or tray > **Ask…**), type, Enter. Shift+Enter = new line, Esc = close |
 | Hear a typed answer | Tick **Speak reply** in the prompt box |
+| Show Clicky what you mean | **AltGr + Right Win** (or **Draw** in the prompt box, tray > **Mark screen…**): draw with the **Pen** or drag **Box** selections, then **Done** (Enter) and ask. P / B switch tools, Ctrl+Z undoes, Esc cancels. The marks stay visible (and in Clicky's screenshot) until you close the box |
+| Learn something step by step | Switch the prompt box to **Guide** (or say "guide me through …" / "walk me through …", tray > **Guide me…**). A step card shows each step and Clicky points at it; when you do the step (click, shortcut, or typing then a pause) Clicky checks the screen and moves on. **Skip step** / **Stop** on the card |
 | Hand over a task | Switch the prompt box to **Do**, or say "task …" / "agent …" |
 | Use a saved agent | Type `@research …`, `@daily-brief`, `@inbox-triage`, `@desktop-operator …` |
 | Stop running tasks | Tray > **Stop tasks** |
@@ -95,6 +97,8 @@ up (or starts), notifies you when it is done and saves the result under
 | `Clicky.App.exe --ask` | Open the prompt box |
 | `Clicky.App.exe --prompt "text" [--speak]` | Ask without stealing focus |
 | `Clicky.App.exe --task "text"` | Start an agent task |
+| `Clicky.App.exe --mark` | Start drawing on the screen |
+| `Clicky.App.exe --guide "text" [--speak]` | Start a step-by-step guide |
 
 These talk to the running Clicky over a named pipe that only your Windows user
 can open.

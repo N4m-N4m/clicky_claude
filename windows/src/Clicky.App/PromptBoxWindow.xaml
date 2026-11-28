@@ -20,6 +20,29 @@
         <SolidColorBrush x:Key="TextTertiary" Color="#8E8E93" />
         <SolidColorBrush x:Key="Accent" Color="#3B82F6" />
         <SolidColorBrush x:Key="Error" Color="#FF453A" />
+        <!-- Same red as the marks on screen, so the row reads as "these marks". -->
+        <SolidColorBrush x:Key="Mark" Color="#FF3B30" />
+
+        <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="4,2">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
         <!-- Thin scrollbar for the reply: the default light Windows bar clashes with the dark card. -->
@@ -128,8 +151,12 @@
         </Border.Effect>
 
         <StackPanel>
-            <!-- Prompt -->
-            <Grid Margin="16,14,16,12">
+            <!-- Prompt (with Draw: marking the screen is another way to say what you mean) -->
+            <Grid Margin="16,14,12,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <TextBlock x:Name="Placeholder"
                            Text="Ask about your screen…"
                            TextTrimming="CharacterEllipsis"
@@ -153,6 +180,30 @@
                          FocusVisualStyle="{x:Null}"
                          TextChanged="PromptInput_TextChanged"
                          PreviewKeyDown="PromptInput_PreviewKeyDown" />
+                <Button x:Name="DrawButton"
+                        AutomationProperties.AutomationId="DrawButton"
+                        Grid.Column="1"
+                        Style="{StaticResource LinkButton}"
+                        Content="Draw"
+                        ToolTip="Draw on the screen or select areas to show what you mean (AltGr + Right Win)"
+                        VerticalAlignment="Top"
+                        Margin="10,1,0,0"
+                        Click="Draw_Click" />
+            </Grid>
+
+            <!-- What the user marked on screen, sent with the next question -->
+            <Grid x:Name="MarksRow" Margin="16,-6,12,10" Visibility="Collapsed">
+                <TextBlock x:Name="MarksText"
+                           AutomationProperties.AutomationId="MarksText"
+                           FontSize="12"
+                           Foreground="{StaticResource Mark}"
+                           VerticalAlignment="Center" />
+                <Button x:Name="RemoveMarksButton"
+                        AutomationProperties.AutomationId="RemoveMarksButton"
+                        Style="{StaticResource LinkButton}"
+                        Content="Remove"
+                        HorizontalAlignment="Right"
+                        Click="RemoveMarks_Click" />
             </Grid>
 
             <!-- Reply: only shown once a turn has started from this box -->
@@ -208,6 +259,12 @@
                                          GroupName="Mode" Style="{StaticResource Segment}"
                                          Content="Do"
                                          Checked="Mode_Changed" />
+                            <RadioButton x:Name="GuideMode"
+                                         AutomationProperties.AutomationId="GuideMode"
+                                         GroupName="Mode" Style="{StaticResource Segment}"
+                                         Content="Guide"
+                                         ToolTip="Step-by-step: Clicky shows each step and moves on when you do it"
+                                         Checked="Mode_Changed" />
                         </StackPanel>
                     </Border>
                     <CheckBox x:Name="SpeakReplyCheck"
@@ -219,7 +276,7 @@
                 </StackPanel>
                 <TextBlock x:Name="StatusText"
                            AutomationProperties.AutomationId="StatusText"
-                           MaxWidth="260"
+                           MaxWidth="220"
                            TextTrimming="CharacterEllipsis"
                            HorizontalAlignment="Right"
                            VerticalAlignment="Center"

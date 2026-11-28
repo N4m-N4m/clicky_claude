@@ -65,6 +65,8 @@ public sealed class TrayIconManager : IDisposable
     public event EventHandler? TrayIconClicked;
     public event EventHandler? AskRequested;
     public event EventHandler? StopTasksRequested;
+    public event EventHandler? MarkScreenRequested;
+    public event EventHandler? GuideRequested;
     public event EventHandler? TaskResultsRequested;
 
     /// <summary>A short notification from the tray icon (task finished, etc.).</summary>
@@ -135,6 +137,12 @@ public sealed class TrayIconManager : IDisposable
 
         menu.Items.Add(openItem);
         menu.Items.Add(askItem);
+        var markItem = new MenuItem { Header = "Mark screen…", InputGestureText = "AltGr + Right Win" };
+        markItem.Click += (_, _) => MarkScreenRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(markItem);
+        var guideItem = new MenuItem { Header = "Guide me…" };
+        guideItem.Click += (_, _) => GuideRequested?.Invoke(this, EventArgs.Empty);
+        menu.Items.Add(guideItem);
         var stopTasksItem = new MenuItem { Header = "Stop tasks" };
         stopTasksItem.Click += (_, _) => StopTasksRequested?.Invoke(this, EventArgs.Empty);
         menu.Items.Add(stopTasksItem);

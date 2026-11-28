@@ -134,6 +134,12 @@ public partial class App : Application
         _trayIconManager = new TrayIconManager();
         _trayIconManager.TrayIconClicked += OnTrayIconClicked;
         _trayIconManager.AskRequested += (_, _) => ShowPromptBox();
+        _trayIconManager.MarkScreenRequested += (_, _) => StartMarkup(fromPromptBox: false);
+        _trayIconManager.GuideRequested += (_, _) =>
+        {
+            ShowPromptBox();
+            _promptBox?.SelectGuideMode();
+        };
         _trayIconManager.StopTasksRequested += (_, _) =>
         {
             var stopped = _agentTasks?.StopAll() ?? 0;
@@ -266,13 +272,19 @@ public partial class App : Application
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
         _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
         _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task, activate: false));
+        _companionManager.GuideRequested += goal => Dispatcher.InvokeAsync(() => StartGuide(goal, speak: _companionManager?.SpeechOutputAvailable == true));
+        _companionManager.MarkupRequested += (_, _) => StartMarkup(fromPromptBox: false);
         _companionManager.Start();
 
         // The prompt box depends on whether speech is set up, so rebuild it
         // alongside the manager.
         _promptBox?.Close();
         _promptBox = new PromptBoxWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
-        _promptBox.PromptSubmitted += (text, speak) => _companionManager?.SubmitTypedPrompt(text, speak);
+        _promptBox.PromptSubmitted += (text, speak) =>
+            _companionManager?.SubmitTypedPrompt(text, speak, _markup is { IsDrawing: false } m && !m.Summary.IsEmpty ? m.Summary : null);
+        _promptBox.GuideSubmitted += (goal, speak) => StartGuide(goal, speak);
+        _promptBox.DrawRequested += () => StartMarkup(fromPromptBox: true);
+        _promptBox.MarksDiscarded += () => _markup?.Clear();
         _promptBox.TaskSubmitted += text => _agentTasks?.Start(text);
         _promptBox.AgentNames = _agentWorkspace?.AgentNames() ?? Array.Empty<string>();
     }
@@ -298,6 +310,12 @@ public partial class App : Application
                 case ClickyCommandChannel.Task when !string.IsNullOrWhiteSpace(command.Text):
                     StartAgentTask(command.Text!, activate: false);
                     return null;
+                case ClickyCommandChannel.Mark:
+                    StartMarkup(fromPromptBox: false);
+                    return null;
+                case ClickyCommandChannel.Guide when !string.IsNullOrWhiteSpace(command.Text):
+                    StartGuide(command.Text!, command.Speak);
+                    return null;
                 default:
                     return $"unknown command '{command.Command}'";
             }
@@ -319,6 +337,59 @@ public partial class App : Application
 
         DebugLog.Write($"[CMD] confirm decision={(decision ? "allowed" : "denied")}");
         return decision ? null : "denied by the user";
+    }
+
+    // ---- Markup (draw / select on screen) ----
+
+    private MarkupController? _markup;
+    private bool _markupFromPromptBox;
+
+    private MarkupController Markup => _markup ??= CreateMarkup();
+
+    private MarkupController CreateMarkup()
+    {
+        var markup = new MarkupController(() => _overlayManager?.Overlays
+            .Select(o => (o.MonitorBounds, o.DpiScaleX, o.DpiScaleY)).ToList()
+            ?? new List<(System.Drawing.Rectangle, double, double)>());
+        markup.Finished += summary =>
+        {
+            ShowPromptBox();
+            _promptBox?.SetMarks(summary);
+        };
+        markup.Cancelled += () =>
+        {
+            _promptBox?.SetMarks(null);
+            if (_markupFromPromptBox) ShowPromptBox();
+        };
+        return markup;
+    }
+
+    /// <summary>AltGr + Right Win, the prompt box's Draw, or tray "Mark screen…".</summary>
+    private void StartMarkup(bool fromPromptBox)
+    {
+        if (_guide is { IsRunning: true }) return; // a guide is watching the user's clicks
+        _markupFromPromptBox = fromPromptBox;
+        _promptBox?.HideForMarkup();
+        Markup.Begin();
+    }
+
+    // ---- Guides ----
+
+    private GuideController? _guide;
+
+    /// <summary>Starts a step-by-step guide; a running one is stopped first.</summary>
+    private void StartGuide(string goal, bool speak)
+    {
+        _guide?.Dispose();
+        _promptBox?.HideForMarkup();
+        _markup?.Clear();
+        _promptBox?.SetMarks(null);
+
+        var voice = speak && _companionManager?.SpeechOutputAvailable == true ? BuildTtsClient() : new NullSpeechSynthesizer();
+        var guide = new GuideController(goal, BuildLlmClient(), voice, _overlayManager, Dispatcher);
+        guide.Closed += () => { if (_guide == guide) _guide = null; };
+        _guide = guide;
+        guide.Start();
     }
 
     /// <summary>Starts an agent task and shows its progress in the prompt box.</summary>
@@ -754,6 +825,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _commandChannel?.Dispose();
+        _guide?.Dispose();
+        _markup?.Clear();
         _agentTasks?.Dispose();
         // Hard deadline: force-kill the process after 3s no matter what.
         // This runs on a thread-pool thread so a blocked UI thread can't prevent it.

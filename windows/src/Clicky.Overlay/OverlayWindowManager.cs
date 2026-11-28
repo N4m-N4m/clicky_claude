@@ -134,7 +134,14 @@ public sealed class OverlayWindowManager : IDisposable
     /// <summary>
     /// Draws temporary gamer-mode annotations on their target monitor overlays.
     /// </summary>
-    public void DrawAnnotations(IReadOnlyList<OverlayAnnotationTarget> annotations)
+    public void DrawAnnotations(IReadOnlyList<OverlayAnnotationTarget> annotations) =>
+        DrawAnnotations(annotations, persistent: false);
+
+    /// <summary>
+    /// Draws annotations; with <paramref name="persistent"/> they stay until
+    /// replaced or cleared (guide steps) instead of fading after a few seconds.
+    /// </summary>
+    public void DrawAnnotations(IReadOnlyList<OverlayAnnotationTarget> annotations, bool persistent)
     {
         foreach (var overlay in _overlays)
         {
@@ -153,7 +160,8 @@ public sealed class OverlayWindowManager : IDisposable
                 overlayAnnotations,
                 overlay.MonitorBounds,
                 overlay.DpiScaleX,
-                overlay.DpiScaleY);
+                overlay.DpiScaleY,
+                persistent);
         }
     }
 

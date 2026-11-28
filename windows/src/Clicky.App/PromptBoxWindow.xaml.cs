@@ -23,6 +23,15 @@ public partial class PromptBoxWindow : Window
     /// <summary>Raised when the user hands over a task (Do mode): the text, possibly "@agent ...".</summary>
     public event Action<string>? TaskSubmitted;
 
+    /// <summary>Raised when the user starts a step-by-step guide: (goal, speak steps).</summary>
+    public event Action<string, bool>? GuideSubmitted;
+
+    /// <summary>The user wants to draw on / select parts of the screen.</summary>
+    public event Action? DrawRequested;
+
+    /// <summary>The user removed their marks, or closed the box (marks no longer needed).</summary>
+    public event Action? MarksDiscarded;
+
     /// <summary>Saved agent names, shown in the Do placeholder and matched after "@".</summary>
     public IReadOnlyList<string> AgentNames { get; set; } = Array.Empty<string>();
 
@@ -62,7 +71,11 @@ public partial class PromptBoxWindow : Window
         SpeakReplyCheck.IsChecked = false;
 
         _viewModel.PropertyChanged += OnViewModelChanged;
-        Deactivated += (_, _) => { if (!IsBusy) Hide(); };
+        Deactivated += (_, _) =>
+        {
+            if (_hidingForMarkup || IsBusy || !IsVisible) return;
+            Dismiss();
+        };
         UpdateStatus();
     }
 
@@ -131,11 +144,15 @@ public partial class PromptBoxWindow : Window
     {
         if (Placeholder is null || SpeakReplyCheck is null) return; // during InitializeComponent
         var isTask = DoMode.IsChecked == true;
+        var isGuide = GuideMode.IsChecked == true;
         Placeholder.Text = isTask
             ? "A task…" + (AgentNames.Count > 0 ? "    " + string.Join("  ", AgentNames.Select(n => "@" + n)) : "")
-            : "Ask about your screen…";
+            : isGuide ? "What do you want to learn to do?" : "Ask about your screen…";
         // Task results are read, not spoken: the option has no job in Do mode.
         SpeakReplyCheck.Visibility = !isTask && _speechAvailable ? Visibility.Visible : Visibility.Collapsed;
+        SpeakReplyCheck.Content = isGuide ? "Speak steps" : "Speak reply";
+        // Marks explain a question; tasks and guides don't use them.
+        DrawButton.Visibility = isTask || isGuide ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void PromptInput_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -143,7 +160,7 @@ public partial class PromptBoxWindow : Window
         switch (e.Key)
         {
             case Key.Escape:
-                Hide();
+                Dismiss();
                 e.Handled = true;
                 break;
 
@@ -169,8 +186,49 @@ public partial class PromptBoxWindow : Window
         PromptInput.Clear();
         if (DoMode.IsChecked == true)
             SubmitTask(text);
+        else if (GuideMode.IsChecked == true)
+            GuideSubmitted?.Invoke(text, SpeakReplyCheck.IsChecked == true);
         else
             SubmitText(text, SpeakReplyCheck.IsChecked == true);
+    }
+
+    private bool _hidingForMarkup;
+
+    /// <summary>Esc or clicking elsewhere: close, and drop marks made for this question.</summary>
+    private void Dismiss()
+    {
+        Hide();
+        SetMarks(null);
+        MarksDiscarded?.Invoke();
+    }
+
+    /// <summary>Hide while the user draws, without dropping anything.</summary>
+    public void HideForMarkup()
+    {
+        _hidingForMarkup = true;
+        Hide();
+        _hidingForMarkup = false;
+    }
+
+    /// <summary>Shows "Your marks: 2 drawings, 1 box" (or nothing). Marks switch the box to Ask.</summary>
+    public void SetMarks(MarkupSummary? marks)
+    {
+        var has = marks is { IsEmpty: false };
+        MarksRow.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        MarksText.Text = has ? "Your marks: " + marks!.Describe() : "";
+        if (has) AskMode.IsChecked = true;
+    }
+
+    /// <summary>Shows the box in Guide mode (voice "walk me through…" without a goal, tray).</summary>
+    public void SelectGuideMode() => GuideMode.IsChecked = true;
+
+    private void Draw_Click(object sender, RoutedEventArgs e) => DrawRequested?.Invoke();
+
+    private void RemoveMarks_Click(object sender, RoutedEventArgs e)
+    {
+        SetMarks(null);
+        MarksDiscarded?.Invoke();
+        PromptInput.Focus();
     }
 
     /// <summary>Hands a task to an agent (also used by the command pipe).</summary>
