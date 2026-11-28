@@ -28,7 +28,7 @@ public partial class App : Application
     private OverlayWindowManager? _overlayManager;
     private DispatcherTimer? _permissionPollTimer;
     private AutoUpdateService? _autoUpdateService;
-    private PromptBoxWindow? _promptBox;
+    private IslandWindow? _promptBox;
     private WhisperLocalTranscriber? _whisper;
     private ClickyCommandChannel? _commandChannel;
     private AgentWorkspace? _agentWorkspace;
@@ -41,6 +41,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ClickyWindows.MicaEnabled = true;
 
         // Command-line commands (--ask, --prompt "text", --task "text").
         _startupCommand = ClickyCommandChannel.ParseArgs(e.Args);
@@ -52,7 +53,7 @@ public partial class App : Application
             // Hand the command to the running Clicky and quit quietly.
             var error = ClickyCommandChannel.SendAsync(_startupCommand).GetAwaiter().GetResult();
             if (error is not null)
-                MessageBox.Show(error, "Clicky", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(error, "Clicky Claude", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown();
             return;
         }
@@ -60,8 +61,8 @@ public partial class App : Application
         if (!createdNew)
         {
             MessageBox.Show(
-                "Clicky is already running.",
-                "Clicky",
+                "Clicky Claude is already running.",
+                "Clicky Claude",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Shutdown();
@@ -143,7 +144,7 @@ public partial class App : Application
         _trayIconManager.StopTasksRequested += (_, _) =>
         {
             var stopped = _agentTasks?.StopAll() ?? 0;
-            _trayIconManager?.ShowNotification("Clicky", stopped == 0 ? "No task is running." : $"Stopped {stopped} task(s).");
+            _trayIconManager?.ShowNotification("Clicky Claude", stopped == 0 ? "No task is running." : $"Stopped {stopped} task(s).");
         };
 
         // Agent tasks ("Do" mode, voice "task ...", --task): one claude -p per task.
@@ -226,6 +227,9 @@ public partial class App : Application
         if (_startupCommand is { } startupCommand)
             Dispatcher.InvokeAsync(() => HandleCommandAsync(startupCommand), DispatcherPriority.ApplicationIdle);
 
+        if (IslandDemo.Requested)
+            _ = IslandDemo.RunAsync(_companionViewModel!, Dispatcher);
+
         // Set the initial model display name on the ViewModel.
         _companionViewModel!.LlmModelDisplay = GetModelDisplayName(
             _settingsStore!.LlmProvider, _settingsStore.LlmModel);
@@ -287,7 +291,7 @@ public partial class App : Application
         // The prompt box depends on whether speech is set up, so rebuild it
         // alongside the manager.
         _promptBox?.Close();
-        _promptBox = new PromptBoxWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
+        _promptBox = new IslandWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
         _promptBox.PromptSubmitted += (text, speak) =>
             _companionManager?.SubmitTypedPrompt(text, speak, _markup is { IsDrawing: false } m && !m.Summary.IsEmpty ? m.Summary : null);
         _promptBox.GuideSubmitted += (goal, speak) => StartGuide(goal, speak);
@@ -494,7 +498,7 @@ public partial class App : Application
             await whisper.EnsureModelAsync().ConfigureAwait(false);
             DebugLog.Write("[VOICE] local speech model ready");
             await Dispatcher.InvokeAsync(() =>
-                _trayIconManager?.ShowNotification("Clicky", "Voice is ready: hold Ctrl+Alt and talk."));
+                _trayIconManager?.ShowNotification("Clicky Claude", "Voice is ready: hold Ctrl+Alt and talk."));
         }
         catch (Exception ex)
         {

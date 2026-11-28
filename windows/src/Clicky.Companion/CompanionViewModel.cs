@@ -245,6 +245,20 @@ public sealed class CompanionViewModel : INotifyPropertyChanged
         }
     }
 
+    private double _inputLevel;
+
+    /// <summary>Microphone loudness 0..1 while listening (drives the island's waveform).</summary>
+    public double InputLevel
+    {
+        get => _inputLevel;
+        set
+        {
+            if (Math.Abs(_inputLevel - value) < 0.001) return;
+            _inputLevel = value;
+            OnPropertyChanged();
+        }
+    }
+
     public void ClearError() => LastError = null;
 
     /// <summary>App version read from the entry assembly, shown in the panel header.</summary>

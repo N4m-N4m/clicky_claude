@@ -16,6 +16,9 @@ public partial class MainWindow : Window
     public event EventHandler? SettingsRequested;
     public event EventHandler<bool>? GamerModeChanged;
 
+    /// <summary>Design-time only (WpfSnapshot).</summary>
+    public MainWindow() : this(DesignData.PromptReply()) { }
+
     public MainWindow(CompanionViewModel viewModel)
     {
         InitializeComponent();
@@ -23,9 +26,26 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         KnowledgeFilesList.ItemsSource = _knowledgeFiles;
         KnowledgePathBox.Text = KnowledgeContextProvider.KnowledgeRoot;
-        MasterPromptBox.Text = CompanionManager.CompanionSystemPrompt;
+        // The prompt the default (structured pointing) turn actually sends.
+        MasterPromptBox.Text = CompanionManager.StructuredPointingSystemPrompt;
         RefreshKnowledgeFiles();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CompanionViewModel.VoiceState)) UpdateStateDot();
+        };
+        UpdateStateDot();
     }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ClickyWindows.ApplyMica(this);
+    }
+
+    /// <summary>Accent while Claude is busy, quiet grey at rest.</summary>
+    private void UpdateStateDot() =>
+        StateDot.Fill = (System.Windows.Media.Brush)FindResource(
+            _viewModel.VoiceState == VoiceState.Idle ? "TextTertiary" : "Accent");
 
     public void ShowApplicationWindow()
     {
@@ -156,8 +176,10 @@ public partial class MainWindow : Window
         }
 
         KnowledgeSummaryText.Text = _knowledgeFiles.Count == 0
-            ? "No local knowledge files yet. Add markdown or text files for games, guides, matchups, or long-session reference material."
-            : $"{_knowledgeFiles.Count} local knowledge file(s) will be appended to Clicky's prompt on each turn.";
+            ? "No files yet. Add Markdown or text notes, like course material, docs or your own cheat sheets, and Claude will use them in its answers."
+            : _knowledgeFiles.Count == 1
+                ? "1 file goes with every question."
+                : $"{_knowledgeFiles.Count} files go with every question.";
 
         if (_knowledgeFiles.Count == 0)
         {

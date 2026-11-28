@@ -3,25 +3,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:companion="clr-namespace:Clicky.Companion;assembly=Clicky.Companion"
         xmlns:local="clr-namespace:Clicky.App"
-        Title="Settings"
+        Title="Clicky Claude settings"
         Width="480" Height="820"
         MinWidth="400" MinHeight="600"
         WindowStartupLocation="CenterScreen"
-        Background="#1C1C1E"
-        Foreground="#F5F5F7"
+        Background="{StaticResource WindowBackground}"
+        Foreground="{StaticResource TextPrimary}"
+        FontFamily="{StaticResource UiFont}"
         ResizeMode="CanResize">
     <Window.Resources>
-        <SolidColorBrush x:Key="PanelBackground" Color="#1C1C1E" />
-        <SolidColorBrush x:Key="CardBackground" Color="#262628" />
-        <SolidColorBrush x:Key="BorderSubtle" Color="#2C2C2E" />
-        <SolidColorBrush x:Key="TextPrimary" Color="#F5F5F7" />
-        <SolidColorBrush x:Key="TextSecondary" Color="#C7C7CC" />
-        <SolidColorBrush x:Key="TextTertiary" Color="#8E8E93" />
-        <SolidColorBrush x:Key="Success" Color="#34C759" />
-        <SolidColorBrush x:Key="Failure" Color="#FF453A" />
-        <SolidColorBrush x:Key="Accent" Color="#3B82F6" />
-        <SolidColorBrush x:Key="InputBackground" Color="#38383A" />
-        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <!-- Text, accent and success come from Themes/Clicky.xaml; these are this window's own surfaces. -->
+        <SolidColorBrush x:Key="PanelBackground" Color="#262624" />
+        <SolidColorBrush x:Key="CardBackground" Color="#30302D" />
+        <SolidColorBrush x:Key="BorderSubtle" Color="#3A3935" />
+        <SolidColorBrush x:Key="Failure" Color="#F0565E" />
+        <SolidColorBrush x:Key="InputBackground" Color="#3A3935" />
 
         <!-- Converts non-null to Visible, null to Collapsed -->
         <local:NullToVisibilityConverter x:Key="NullToCollapsed" />
@@ -649,7 +645,7 @@
                     <TextBlock Text="Hide cursor while moving"
                                FontSize="13" FontWeight="Medium"
                                Foreground="{StaticResource TextSecondary}" />
-                    <TextBlock Text="Clicky stays invisible during gameplay until it has something to point at."
+                    <TextBlock Text="Clicky Claude stays invisible during gameplay until it has something to point at."
                                FontSize="11"
                                Foreground="{StaticResource TextTertiary}"
                                TextWrapping="Wrap"
@@ -685,7 +681,7 @@
             <!-- Version -->
             <TextBlock x:Name="VersionText"
                        FontSize="11"
-                       Foreground="#888"
+                       Foreground="{StaticResource TextTertiary}"
                        Margin="0,0,0,4" />
 
             <!-- Help footnote -->

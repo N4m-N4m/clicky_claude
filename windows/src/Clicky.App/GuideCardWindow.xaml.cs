@@ -44,7 +44,7 @@ public partial class GuideCardWindow : Window
 
     public void ShowStep(int number, string instruction, string? detail)
     {
-        StepText.Text = $"STEP {number}";
+        StepText.Text = $"Step {number}";
         InstructionText.Text = instruction;
         DetailText.Text = detail ?? "";
         DetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
@@ -55,7 +55,7 @@ public partial class GuideCardWindow : Window
 
     public void ShowFinished(string message, bool success)
     {
-        StepText.Text = success ? "DONE" : "GUIDE ENDED";
+        StepText.Text = success ? "Done" : "Guide ended";
         StepText.Foreground = success ? (Brush)FindResource("Success") : StepText.Foreground;
         StatusText.Text = "";
         InstructionText.Text = message;

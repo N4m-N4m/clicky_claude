@@ -6,7 +6,7 @@ namespace Clicky.App;
 /// <summary>Markup mode's toolbar. Never takes focus and never appears in screenshots.</summary>
 public partial class MarkupToolbarWindow : Window
 {
-    private static readonly Brush SelectedBrush = new SolidColorBrush(Color.FromRgb(0x38, 0x38, 0x3A));
+    private Brush SelectedBrush => (Brush)FindResource("ControlFillHover");
 
     public event Action<MarkupTool>? ToolChosen;
     public event Action? UndoRequested;

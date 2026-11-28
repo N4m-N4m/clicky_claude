@@ -1,7 +1,7 @@
 <Window x:Class="Clicky.App.MarkupToolbarWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Clicky markup"
+        Title="Clicky Claude markup"
         SizeToContent="WidthAndHeight"
         WindowStyle="None"
         ResizeMode="NoResize"
@@ -9,64 +9,36 @@
         Background="Transparent"
         ShowInTaskbar="False"
         ShowActivated="False"
-        Topmost="True">
+        Topmost="True"
+        FontFamily="{StaticResource UiFont}">
     <Window.Resources>
-        <SolidColorBrush x:Key="PanelBackground" Color="#1C1C1E" />
-        <SolidColorBrush x:Key="BorderSubtle" Color="#2C2C2E" />
-        <SolidColorBrush x:Key="TextPrimary" Color="#F5F5F7" />
-        <SolidColorBrush x:Key="TextTertiary" Color="#8E8E93" />
-        <SolidColorBrush x:Key="Accent" Color="#3B82F6" />
-        <SolidColorBrush x:Key="Selected" Color="#38383A" />
-
-        <Style x:Key="ToolButton" TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Face" CornerRadius="6" Padding="11,5" Background="{TemplateBinding Background}">
-                            <ContentPresenter HorizontalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="Opacity" Value="0.85" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <CornerRadius x:Key="RadiusBar">14</CornerRadius>
     </Window.Resources>
-
-    <Border CornerRadius="10"
-            Background="{StaticResource PanelBackground}"
-            BorderBrush="{StaticResource BorderSubtle}"
-            BorderThickness="0.5"
-            Padding="5"
-            Margin="12">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Color="Black" Opacity="0.45" />
-        </Border.Effect>
+    <!-- 14 outer radius = 8 button radius + 6 inset. -->
+    <Grid>
+    <ContentControl Style="{StaticResource GlassCard}" Tag="{StaticResource RadiusBar}" Padding="6">
         <StackPanel Orientation="Horizontal">
             <Button x:Name="PenButton" AutomationProperties.AutomationId="PenButton"
-                    Style="{StaticResource ToolButton}" Content="Pen" ToolTip="Draw (P)" Click="Pen_Click" />
+                    Style="{StaticResource QuietButton}" FontSize="13" Padding="12,6" Focusable="False"
+                    Foreground="{StaticResource TextPrimary}" Content="Pen" ToolTip="Draw (P)" Click="Pen_Click" />
             <Button x:Name="BoxButton" AutomationProperties.AutomationId="BoxButton"
-                    Style="{StaticResource ToolButton}" Content="Box" ToolTip="Select an area (B)" Click="Box_Click" />
-            <Border Width="1" Margin="6,4" Background="{StaticResource BorderSubtle}" />
+                    Style="{StaticResource QuietButton}" FontSize="13" Padding="12,6" Focusable="False"
+                    Foreground="{StaticResource TextPrimary}" Content="Box" ToolTip="Select an area (B)" Click="Box_Click" />
+            <Border Width="1" Margin="6,7" Background="{StaticResource Divider}" />
             <Button x:Name="UndoButton" AutomationProperties.AutomationId="UndoButton"
-                    Style="{StaticResource ToolButton}" Content="Undo" ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" />
+                    Style="{StaticResource QuietButton}" FontSize="13" Padding="12,6" Focusable="False"
+                    Foreground="{StaticResource TextPrimary}" Content="Undo" ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" />
             <Button x:Name="ClearButton" AutomationProperties.AutomationId="ClearButton"
-                    Style="{StaticResource ToolButton}" Content="Clear" ToolTip="Remove all marks" Click="Clear_Click" />
-            <Border Width="1" Margin="6,4" Background="{StaticResource BorderSubtle}" />
+                    Style="{StaticResource QuietButton}" FontSize="13" Padding="12,6" Focusable="False"
+                    Foreground="{StaticResource TextPrimary}" Content="Clear" ToolTip="Remove all marks" Click="Clear_Click" />
+            <Border Width="1" Margin="6,7" Background="{StaticResource Divider}" />
             <Button x:Name="CancelButton" AutomationProperties.AutomationId="CancelButton"
-                    Style="{StaticResource ToolButton}" Content="Cancel" ToolTip="Esc" Click="Cancel_Click"
-                    Foreground="{StaticResource TextTertiary}" />
+                    Style="{StaticResource QuietButton}" FontSize="13" Padding="12,6" Focusable="False"
+                    Content="Cancel" ToolTip="Esc" Click="Cancel_Click" />
             <Button x:Name="DoneButton" AutomationProperties.AutomationId="DoneButton"
-                    Style="{StaticResource ToolButton}" Content="Done" ToolTip="Enter: ask about what you marked"
-                    Background="{StaticResource Accent}" Margin="4,0,0,0" Click="Done_Click" />
+                    Style="{StaticResource AccentButton}" Focusable="False" MinHeight="30" Padding="14,4"
+                    Content="Done" ToolTip="Enter: ask about what you marked" Margin="4,0,0,0" Click="Done_Click" />
         </StackPanel>
-    </Border>
+    </ContentControl>
+    </Grid>
 </Window>

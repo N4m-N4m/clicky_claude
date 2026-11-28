@@ -93,7 +93,7 @@ public sealed class TrayIconManager : IDisposable
         _trayIcon = new TaskbarIcon
         {
             Icon = CreateDefaultIcon(),
-            ToolTipText = $"Clicky {VersionInfo.Current}",
+            ToolTipText = $"Clicky Claude {VersionInfo.Current}",
             ContextMenu = BuildContextMenu(),
         };
 

@@ -21,6 +21,12 @@ public partial class SettingsWindow : Window
     {
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ClickyWindows.ApplyMica(this);
+    }
+
     public SettingsWindow(SettingsViewModel viewModel, bool isFirstRun = false)
     {
         InitializeComponent();

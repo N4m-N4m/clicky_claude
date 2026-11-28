@@ -18,6 +18,38 @@ internal static class ClickyWindows
         SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
     }
 
+    /// <summary>Keeps a floating window out of Alt+Tab and the taskbar while it can still take focus.</summary>
+    public static void ToolWindow(Window window)
+    {
+        var hwnd = Handle(window);
+        SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
+    }
+
+    /// <summary>Set by the running app; offscreen design renders can't show Mica, so they keep the solid background.</summary>
+    public static bool MicaEnabled { get; set; }
+
+    /// <summary>
+    /// Gives a normal window Windows 11's Mica backdrop and a dark title bar, so the
+    /// app windows sit in the desktop like Settings or Explorer do. On Windows 10
+    /// the call is ignored and the window's own background shows instead.
+    /// </summary>
+    public static void ApplyMica(Window window)
+    {
+        if (!MicaEnabled) return;
+        var hwnd = Handle(window);
+        var dark = 1;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        var backdrop = DWMSBT_MAINWINDOW;
+        if (DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int)) != 0)
+            return; // older Windows: keep the solid background
+
+        var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: { } target })
+            target.BackgroundColor = System.Windows.Media.Colors.Transparent;
+        window.Background = System.Windows.Media.Brushes.Transparent;
+    }
+
     /// <summary>Mouse input passes through to the windows underneath (or stops doing so).</summary>
     public static void SetClickThrough(Window window, bool clickThrough)
     {
@@ -88,6 +120,14 @@ internal static class ClickyWindows
     private const int WS_EX_TOOLWINDOW = 0x80;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMSBT_MAINWINDOW = 2; // Mica
+
+    [StructLayout(LayoutKind.Sequential)] private struct MARGINS { public int Left, Right, Top, Bottom; }
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X; public int Y; }
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }

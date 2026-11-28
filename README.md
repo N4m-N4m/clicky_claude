@@ -19,8 +19,8 @@ This is the open-source version of Clicky for those that want to hack on it, bui
 ### Windows — quick start
 
 1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude subscription (`claude`, then `/login`).
-2. Install the .NET SDK (8+) and Python 3.10+ with `pip install mcp`.
-3. Run `.\publish-dev.ps1 -Shortcuts` once, then start **Clicky** from the Start menu or Desktop. Keep **Claude (your subscription)** in Settings. No API keys needed.
+2. Install the .NET SDK (10+) and Python 3.10+ with `pip install mcp`.
+3. Run `.\publish-dev.ps1 -Shortcuts` once, then start **Clicky Claude** from the Start menu or Desktop. Keep **Claude (your subscription)** in Settings. No API keys needed.
 4. Hold **Ctrl+Alt** and talk, or press **Ctrl+Alt+Space** and type. Switch the box to **Do** to hand Clicky a task.
 
 Voice runs locally (Whisper + Windows voices) unless you add AssemblyAI / ElevenLabs keys.
@@ -153,7 +153,7 @@ If you want the full technical breakdown, read `CLAUDE.md`. But here's the short
 
 ```
 leanring-buddy/          # Swift source (macOS, yes the typo stays)
-windows/                 # C# / .NET 8 / WPF (Windows)
+windows/                 # C# / .NET 10 / WPF (Windows)
 worker/                  # Cloudflare Worker proxy (used by Mac only)
 CLAUDE.md                # Full architecture doc (agents read this)
 ```

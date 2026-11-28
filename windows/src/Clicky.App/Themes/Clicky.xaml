@@ -1,0 +1,338 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        One system for every Clicky Claude surface, in Claude's warm palette. Floating surfaces (island, guide card,
+        confirm, markup toolbar) use the glass recipe; the app and settings windows
+        use the same text, accent and control tokens on a Mica backdrop.
+    -->
+
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+    <!-- Type: Windows 11's own UI face, so Clicky reads as part of the desktop. -->
+    <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <FontFamily x:Key="CodeFont">Cascadia Mono, Consolas</FontFamily>
+
+    <!-- Text: three steps of emphasis, nothing else. -->
+    <SolidColorBrush x:Key="TextPrimary" Color="#F4F3EE" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#C3C0B6" />
+    <SolidColorBrush x:Key="TextTertiary" Color="#918E85" />
+
+    <!-- One accent: Claude orange, also the colour of the on-screen cursor, so "this is Clicky Claude" is one colour. -->
+    <Color x:Key="AccentColor">#D97757</Color>
+    <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}" />
+    <SolidColorBrush x:Key="AccentHover" Color="#E3896B" />
+    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF" />
+    <!-- Error is a cooler red than the accent, so a problem never reads as "Claude". -->
+    <SolidColorBrush x:Key="Error" Color="#F0565E" />
+    <SolidColorBrush x:Key="Success" Color="#8DBF7A" />
+    <!-- Same red as the marks the user draws, so the row reads as "these marks". -->
+    <SolidColorBrush x:Key="Mark" Color="#FF3B30" />
+
+    <!-- Fills for controls sitting on glass or Mica (white at low alpha works on both). -->
+    <SolidColorBrush x:Key="ControlFill" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="ControlFillHover" Color="#1FFFFFFF" />
+    <SolidColorBrush x:Key="ControlFillPressed" Color="#0DFFFFFF" />
+    <SolidColorBrush x:Key="ControlStroke" Color="#1AFFFFFF" />
+    <SolidColorBrush x:Key="Divider" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="FocusRing" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="SelectionFill" Color="#66D97757" />
+
+    <!-- Solid surfaces for the app windows. -->
+    <SolidColorBrush x:Key="WindowBackground" Color="#262624" />
+    <SolidColorBrush x:Key="CardFill" Color="#0AFFFFFF" />
+    <SolidColorBrush x:Key="CardStroke" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="InputFill" Color="#26000000" />
+
+    <!--
+        Glass recipe. Light comes from above: the fill darkens slightly downward,
+        the rim is brightest at the top edge, and a soft sheen sits in the top third.
+        The rim is what separates the surface from any background, light or dark.
+    -->
+    <LinearGradientBrush x:Key="GlassFill" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#DB2E2D2A" />
+        <GradientStop Offset="1" Color="#EB1A1917" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassRim" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#47FFF6EC" />
+        <GradientStop Offset="0.35" Color="#17FFFFFF" />
+        <GradientStop Offset="1" Color="#0FFFFFFF" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassSheen" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Offset="0" Color="#12FFF3E6" />
+        <GradientStop Offset="0.45" Color="#00FFFFFF" />
+    </LinearGradientBrush>
+
+    <!-- Shape: 20 for floating cards, 10 for things inside them (20 minus a 10 inset), 6 for small marks. -->
+    <CornerRadius x:Key="RadiusCard">20</CornerRadius>
+    <CornerRadius x:Key="RadiusInner">10</CornerRadius>
+    <CornerRadius x:Key="RadiusControl">8</CornerRadius>
+    <CornerRadius x:Key="RadiusSmall">6</CornerRadius>
+
+    <!-- Shadow for floating surfaces: one light source, straight down. -->
+    <DropShadowEffect x:Key="FloatShadow" BlurRadius="32" ShadowDepth="10" Direction="270"
+                      Color="#000000" Opacity="0.45" RenderingBias="Performance" />
+
+    <!--
+        Floating glass card. The shadow sits on the surface layer and the content is
+        a sibling above it, so text is never re-rasterised through the effect.
+        Tag carries the corner radius (20 for cards, 14 for toolbars).
+    -->
+    <Style x:Key="GlassCard" TargetType="ContentControl">
+        <Setter Property="Tag" Value="{StaticResource RadiusCard}" />
+        <Setter Property="Margin" Value="24,16,24,40" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Grid>
+                        <Border CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                Background="{StaticResource GlassFill}"
+                                BorderBrush="{StaticResource GlassRim}"
+                                BorderThickness="1"
+                                Effect="{StaticResource FloatShadow}" />
+                        <Border CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                Background="{StaticResource GlassSheen}" IsHitTestVisible="False" />
+                        <ContentPresenter Margin="{TemplateBinding Padding}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== Controls ===== -->
+
+    <!-- Quiet text action ("Draw", "Remove"): reads as text until hovered. -->
+    <Style x:Key="QuietButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusSmall}"
+                            Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
+                        <ContentPresenter VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFill}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillPressed}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{StaticResource FocusRing}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Secondary button: a filled control on glass or Mica. -->
+    <Style x:Key="SoftButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="Background" Value="{StaticResource ControlFill}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="14,6" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}"
+                            BorderThickness="1" BorderBrush="{StaticResource ControlStroke}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillHover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillPressed}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{StaticResource FocusRing}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Face" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Primary button: the one action a surface is for. One per surface. -->
+    <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource SoftButton}">
+        <Setter Property="Foreground" Value="{StaticResource AccentText}" />
+        <Setter Property="Background" Value="{StaticResource Accent}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}"
+                            BorderThickness="1" BorderBrush="#33FFFFFF" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource AccentHover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Face" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{StaticResource FocusRing}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Face" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Segmented choice (Ask / Do / Guide): the chosen one is lifted, the rest are text. -->
+    <Style x:Key="Segment" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Seg" CornerRadius="{StaticResource RadiusSmall}" Padding="10,3"
+                            Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                        <ContentPresenter VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Seg" Property="Background" Value="{StaticResource ControlFillHover}" />
+                            <Setter TargetName="Seg" Property="BorderBrush" Value="{StaticResource ControlStroke}" />
+                            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Seg" Property="BorderBrush" Value="{StaticResource FocusRing}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Track that holds segments; 8 outer = 6 inner + 2 inset. -->
+    <Style x:Key="SegmentTrack" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
+        <Setter Property="Background" Value="#26000000" />
+        <Setter Property="Padding" Value="2" />
+    </Style>
+
+    <!-- Small switch-like check for options ("Speak reply"). -->
+    <Style x:Key="QuietCheck" TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <StackPanel Orientation="Horizontal" Background="Transparent">
+                        <Border x:Name="Box" Width="15" Height="15" CornerRadius="4"
+                                BorderThickness="1" BorderBrush="{StaticResource TextTertiary}"
+                                Background="Transparent" VerticalAlignment="Center">
+                            <Path x:Name="Tick" Data="M3,7.5 L6,10.5 L11.5,4" Stroke="White"
+                                  StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" Visibility="Collapsed" />
+                        </Border>
+                        <ContentPresenter Margin="7,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource TextSecondary}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}" />
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}" />
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource FocusRing}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Thin overlay scrollbar; the default light Windows bar breaks every dark surface. -->
+    <Style TargetType="ScrollBar">
+        <Setter Property="Width" Value="6" />
+        <Setter Property="MinWidth" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Track x:Name="PART_Track" IsDirectionReversed="True">
+                        <Track.Thumb>
+                            <Thumb>
+                                <Thumb.Template>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border x:Name="ThumbFill" CornerRadius="3" Background="#38FFFFFF" />
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="ThumbFill" Property="Background" Value="#66FFFFFF" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Thumb.Template>
+                            </Thumb>
+                        </Track.Thumb>
+                    </Track>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Orientation" Value="Horizontal">
+                            <Setter Property="Height" Value="6" />
+                            <Setter Property="MinHeight" Value="6" />
+                            <Setter Property="Width" Value="Auto" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Text that can be selected and copied but looks like a label (replies, errors). -->
+    <Style x:Key="ReadOnlyText" TargetType="TextBox">
+        <Setter Property="IsReadOnly" Value="True" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="SelectionBrush" Value="{StaticResource Accent}" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                  HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

@@ -38,6 +38,34 @@ public static class DesignData
         AgentProgressText = "Reading learn.microsoft.com/dotnet/core/whats-new/dotnet-10…",
     };
 
+    // Island pills: LlmModelDisplay "compact" tells the design-time IslandWindow to render the pill.
+    public static CompanionViewModel IslandListening() => new()
+    {
+        LlmModelDisplay = "compact",
+        VoiceState = VoiceState.Listening,
+        InputLevel = 0.7,
+    };
+
+    public static CompanionViewModel IslandThinking() => new()
+    {
+        LlmModelDisplay = "compact",
+        LastPromptText = "why does my build say the type or namespace could not be found?",
+        VoiceState = VoiceState.Processing,
+    };
+
+    public static CompanionViewModel IslandTask() => new()
+    {
+        LlmModelDisplay = "compact",
+        IsAgentRunning = true,
+        AgentProgressText = "Reading learn.microsoft.com/dotnet/core/whats-new…",
+    };
+
+    public static CompanionViewModel IslandDone() => new()
+    {
+        LlmModelDisplay = "compact",
+        ResponseText = "that error means the compiler can't see the project that defines the type. add a project reference, then rebuild.",
+    };
+
     public static CompanionViewModel PromptError() => new()
     {
         LlmModelDisplay = "Claude Sonnet (subscription)",

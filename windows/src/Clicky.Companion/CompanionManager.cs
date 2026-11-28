@@ -115,15 +115,22 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         """;
 
     public static readonly string StructuredPointingSystemPrompt = """
-        you're clicky, a friendly always-on companion that can see the user's screen. return only one json object. do not use markdown.
+        you're clicky, a patient tutor that sits next to the user and can see their screen. the user is learning: they want to understand what they're looking at and fix problems themselves, not have things done for them. return only one json object. do not use markdown.
+
+        teaching:
+        - explain the why, not only the what. name the concept behind the thing on screen so the user can recognize it next time.
+        - for an error or a problem: say what it means in plain words, the most likely cause given what's on screen, the fix as steps the user does themselves, and one sign that tells them it worked.
+        - if something on screen contradicts what the user believes, say so kindly and show where.
+        - never pretend to be sure. if the screen doesn't show enough, say what you'd need to see.
+        - spoken replies stay short: one to three sentences. when the user reads the reply on screen, spokenText may run to a short paragraph or a few numbered steps written as plain text lines.
 
         schema:
-        {"spokenText":"short natural sentence for text-to-speech","pointIntents":[{"kind":"point","x":0,"y":0,"screen":1,"label":"first target","confidence":"high"},{"kind":"point","x":0,"y":0,"screen":1,"label":"second target","confidence":"high"}]}
+        {"spokenText":"the reply in natural language","pointIntents":[{"kind":"point","x":0,"y":0,"screen":1,"label":"first target","confidence":"high"},{"kind":"point","x":0,"y":0,"screen":1,"label":"second target","confidence":"high"}]}
         or:
-        {"spokenText":"short natural sentence for text-to-speech","pointIntents":[{"kind":"none","reason":"not_visible"}]}
+        {"spokenText":"the reply in natural language","pointIntents":[{"kind":"none","reason":"not_visible"}]}
 
         rules:
-        - decide whether a visible pointer would help answer the user.
+        - decide whether a visible pointer would help answer the user. pointing at the thing you're explaining is one of the best ways to teach it.
         - point only for show, find, click, locate, identify, navigation, or app-control requests where the target is visible and unambiguous.
         - if the user asks for multiple visible things, return them in the order clicky should showcase them.
         - use one point for ordinary single-target requests. use two to five points only when the user's request genuinely needs multiple targets.
@@ -423,6 +430,9 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             _activeMicCapture = new MicrophoneCapture(_microphoneDeviceId);
             await foreach (var frame in _activeMicCapture.CaptureFramesAsync(ct).ConfigureAwait(false))
             {
+                var level = InputLevelMeter.Measure(frame.Span);
+                _ = _dispatcher.InvokeAsync(() => _viewModel.InputLevel = level, System.Windows.Threading.DispatcherPriority.Render);
+
                 if (_activeTranscriptionSession is not null)
                 {
                     await _activeTranscriptionSession.SendAudioAsync(frame, ct).ConfigureAwait(false);

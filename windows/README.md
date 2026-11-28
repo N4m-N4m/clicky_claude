@@ -26,7 +26,7 @@ the processes it starts).
 
 1. Install [Claude Code](https://claude.com/claude-code), run `claude`, then
    `/login` with your Claude account. Check with `claude -p "hi"`.
-2. Install the .NET SDK (8 or newer; the app rolls forward to 9/10) and
+2. Install the .NET SDK 10 or newer and
    Python 3.10+ with `pip install mcp` (for Clicky's agent tools).
 3. Build the app once: `.\publish-dev.ps1 -Shortcuts`. This creates
    `dist\Clicky\Clicky.App.exe` plus **Clicky** shortcuts in the Start menu
@@ -47,16 +47,18 @@ the user environment variable `CLAUDE_CODE_OAUTH_TOKEN`.
 |--------------|---------|
 | Ask about your screen by voice | Hold **Ctrl+Alt**, talk, release |
 | Ask by typing | **Ctrl+Alt+Space** (or tray > **Ask…**), type, Enter. Shift+Enter = new line, Esc = close |
-| Hear a typed answer | Tick **Speak reply** in the prompt box |
-| Show Clicky what you mean | **AltGr + Right Win** (or **Draw** in the prompt box, tray > **Mark screen…**): draw with the **Pen** or drag **Box** selections, then **Done** (Enter) and ask. P / B switch tools, Ctrl+Z undoes, Esc cancels. The marks stay visible (and in Clicky's screenshot) until you close the box |
-| Learn something step by step | Switch the prompt box to **Guide** (or say "guide me through …" / "walk me through …", tray > **Guide me…**). A step card shows each step and Clicky points at it; when you do the step (click, shortcut, or typing then a pause) Clicky checks the screen and moves on. **Skip step** / **Stop** on the card |
-| Hand over a task | Switch the prompt box to **Do**, or say "task …" / "agent …" |
+| Hear a typed answer | Tick **Speak reply** in the island |
+| Show Clicky what you mean | **AltGr + Right Win** (or **Draw** in the island, tray > **Mark screen…**): draw with the **Pen** or drag **Box** selections, then **Done** (Enter) and ask. P / B switch tools, Ctrl+Z undoes, Esc cancels. The marks stay visible (and in Clicky's screenshot) until you close the island |
+| Learn something step by step | Switch the island to **Guide** (or say "guide me through …" / "walk me through …", tray > **Guide me…**). A step card shows each step and Clicky points at it; when you do the step (click, shortcut, or typing then a pause) Clicky checks the screen and moves on. **Skip step** / **Stop** on the card |
+| Hand over a task | Switch the island to **Do**, or say "task …" / "agent …" |
 | Use a saved agent | Type `@research …`, `@daily-brief`, `@inbox-triage`, `@desktop-operator …` |
 | Stop running tasks | Tray > **Stop tasks** |
 | Read past task results | Tray > **Task results** |
 | Switch model | Tray > **Model** (Claude Sonnet/Opus/Haiku, or Codex models) |
 
-The prompt box is excluded from screen capture, so Clicky sees the app behind it.
+The island is excluded from screen capture, so Clicky sees the app behind it.
+
+**The island.** Clicky Claude lives in a glass pill at the top of the screen that only appears when something is happening: an orange level meter while it listens, the spark while it thinks, your question or its answer while it works, and a short peek of the reply when a voice turn ends (hover to keep it, click to read it in full). Ctrl+Alt+Space, the tray's **Ask…** or a click on the pill expands it into the card where you type and read. Esc or clicking elsewhere shrinks it back to the pill while Claude is still working, or hides it. With Windows' "Animation effects" off, it changes shape without animating. To try the motion without a model call, start the app with `CLICKY_ISLAND_DEMO=1`.
 
 ### Agent tasks
 
@@ -94,7 +96,7 @@ up (or starts), notifies you when it is done and saves the result under
 
 | Command | Effect |
 |---------|--------|
-| `Clicky.App.exe --ask` | Open the prompt box |
+| `Clicky.App.exe --ask` | Open the island's card |
 | `Clicky.App.exe --prompt "text" [--speak]` | Ask without stealing focus |
 | `Clicky.App.exe --task "text"` | Start an agent task |
 | `Clicky.App.exe --mark` | Start drawing on the screen |
@@ -121,7 +123,7 @@ Confirmations still appear in Clicky, so keep Clicky running.
 ## System Requirements
 
 - Windows 10 version 2004 or later (Windows 11 recommended)
-- .NET 8 or newer (runtime for builds, SDK for development)
+- .NET 10 or newer (runtime for builds, SDK for development)
 - Claude Code (`claude`) on `PATH`, signed in
 - Python 3.10+ with the `mcp` package, for agent tools
 - A microphone, for voice
@@ -137,7 +139,7 @@ ElevenLabs for speech.
 
 ### Prerequisites
 
-- [.NET SDK](https://dotnet.microsoft.com/download) 8 or newer
+- [.NET SDK](https://dotnet.microsoft.com/download) 10 or newer
 - [Claude Code](https://claude.com/claude-code), signed in to your Claude subscription
 - Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php) for building the installer
 

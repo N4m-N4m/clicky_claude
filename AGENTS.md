@@ -41,3 +41,7 @@ Ralph is an autonomous AI agent loop that runs AI coding tools (Amp or Claude Co
 - The Windows `Clicky.Bridge.exe` executes real input. Only `clicky_mcp.py` may locate it; library code and tests must use an injected/fake bridge (`CLICKY_BRIDGE_COMMAND` backstop in tests).
 - Speech engines sit behind `ISpeechTranscriber` / `ISpeechSynthesizer`; `SpeechServices` resolves Automatic to the cloud service when its key is saved, otherwise local Whisper / Windows voices.
 
+- Windows UI tokens and shared controls live in `windows/src/Clicky.App/Themes/Clicky.xaml` (merged in App.xaml): Claude orange `#D97757` is the single accent, warm neutrals for text, and the `GlassCard` style for every floating surface. Don't re-declare colour brushes per window; add a token there.
+- The typed prompt is `IslandWindow` (the dynamic island at the top of the cursor's monitor, replacing PromptBoxWindow). Its geometry is driven by `Spring` from a `CompositionTarget.Rendering` loop that stops when settled; keep motion zero at rest and honour `SystemParameters.ClientAreaAnimation`. `CLICKY_ISLAND_DEMO=1` plays a scripted turn for checking motion without a model call. Design renders: `DesignData::Island*` (pill) and `DesignData::Prompt*` (card).
+- App windows (MainWindow, SettingsWindow) get Mica via `ClickyWindows.ApplyMica`, enabled only by the running app (`ClickyWindows.MicaEnabled`), so WpfSnapshot renders keep a solid background.
+- All projects target `net10.0-windows10.0.19041.0`.

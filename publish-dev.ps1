@@ -10,7 +10,7 @@
     tools (hermes-clicky-plugin\clicky_mcp.py).
 
 .PARAMETER Shortcuts
-    Also create "Clicky" shortcuts in the Start menu and on the Desktop.
+    Also create "Clicky Claude" shortcuts in the Start menu and on the Desktop.
 
 .PARAMETER Launch
     Start Clicky after publishing.
@@ -41,14 +41,14 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXIT
 
 $exe = Join-Path $publishDir "Clicky.App.exe"
 $version = (Get-Item $exe).VersionInfo.ProductVersion
-Write-Host "Published Clicky $version to $exe"
+Write-Host "Published Clicky Claude $version to $exe"
 
 if ($Shortcuts)
 {
     $shell = New-Object -ComObject WScript.Shell
     $targets = @(
-        (Join-Path ([Environment]::GetFolderPath("Programs")) "Clicky.lnk"),
-        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clicky.lnk")
+        (Join-Path ([Environment]::GetFolderPath("Programs")) "Clicky Claude.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clicky Claude.lnk")
     )
     foreach ($path in $targets)
     {
@@ -56,9 +56,17 @@ if ($Shortcuts)
         $link.TargetPath = $exe
         $link.WorkingDirectory = $publishDir
         $link.IconLocation = "$exe,0"
-        $link.Description = "Clicky - your AI buddy (Ctrl+Alt to talk, Ctrl+Alt+Space to type)"
+        $link.Description = "Clicky Claude - learn and troubleshoot with Claude on your screen (Ctrl+Alt to talk, Ctrl+Alt+Space to type)"
         $link.Save()
         Write-Host "Shortcut: $path"
+    }
+
+    # Shortcuts from before the rename point at the same exe; remove them so there's one entry.
+    foreach ($old in @(
+        (Join-Path ([Environment]::GetFolderPath("Programs")) "Clicky.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clicky.lnk")))
+    {
+        if (Test-Path $old) { Remove-Item $old; Write-Host "Removed old shortcut: $old" }
     }
 }
 
