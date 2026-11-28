@@ -1,87 +1,68 @@
+<#
+.SYNOPSIS
+    Builds Clicky into dist\Clicky so it can be started by double-clicking.
+
+.DESCRIPTION
+    Publishes a self-contained build (no .NET install needed) to
+    dist\Clicky\Clicky.App.exe. A folder build rather than a single file: the
+    local speech engine (Whisper) loads native libraries from runtimes\ next
+    to the exe. The build stays inside the repo so Clicky finds its agent
+    tools (hermes-clicky-plugin\clicky_mcp.py).
+
+.PARAMETER Shortcuts
+    Also create "Clicky" shortcuts in the Start menu and on the Desktop.
+
+.PARAMETER Launch
+    Start Clicky after publishing.
+
+.EXAMPLE
+    .\publish-dev.ps1 -Shortcuts -Launch
+#>
 param(
+    [switch]$Shortcuts,
     [switch]$Launch
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$publishRoot = Split-Path -Parent $repoRoot
+$publishDir = Join-Path $repoRoot "dist\Clicky"
 Set-Location $repoRoot
 
-$project = "windows/src/Clicky.App/Clicky.App.csproj"
-$publishArgs = @(
-    "publish", $project,
-    "-c", "Release",
-    "-r", "win-x64",
-    "--self-contained", "true",
-    "-p:PublishSingleFile=true",
-    "-p:IncludeNativeLibrariesForSelfExtract=true",
-    "-o", $publishRoot
-)
-
-$staleFiles = @(
-    "Clicky.App.exe",
-    "Clicky.App.dll",
-    "Clicky.App.deps.json",
-    "Clicky.App.runtimeconfig.json",
-    "Clicky.Api.dll",
-    "Clicky.Audio.dll",
-    "Clicky.Capture.dll",
-    "Clicky.Companion.dll",
-    "Clicky.Hotkey.dll",
-    "Clicky.Overlay.dll",
-    "Clicky.Pointing.dll",
-    "Hardcodet.NotifyIcon.Wpf.dll",
-    "Microsoft.Extensions.Caching.Abstractions.dll",
-    "Microsoft.Extensions.Caching.Memory.dll",
-    "Microsoft.Extensions.Configuration.Abstractions.dll",
-    "Microsoft.Extensions.Configuration.Binder.dll",
-    "Microsoft.Extensions.Configuration.dll",
-    "Microsoft.Extensions.DependencyInjection.Abstractions.dll",
-    "Microsoft.Extensions.DependencyInjection.dll",
-    "Microsoft.Extensions.Diagnostics.Abstractions.dll",
-    "Microsoft.Extensions.Diagnostics.dll",
-    "Microsoft.Extensions.Http.dll",
-    "Microsoft.Extensions.Logging.Abstractions.dll",
-    "Microsoft.Extensions.Logging.dll",
-    "Microsoft.Extensions.Options.ConfigurationExtensions.dll",
-    "Microsoft.Extensions.Options.dll",
-    "Microsoft.Extensions.Primitives.dll",
-    "Microsoft.Windows.SDK.NET.dll",
-    "NAudio.Asio.dll",
-    "NAudio.Core.dll",
-    "NAudio.dll",
-    "NAudio.Midi.dll",
-    "NAudio.Wasapi.dll",
-    "NAudio.WinForms.dll",
-    "NAudio.WinMM.dll",
-    "PostHog.dll",
-    "WinRT.Runtime.dll"
-)
-
+# A running Clicky locks its files.
 Get-Process Clicky.App -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
-foreach ($file in $staleFiles)
+if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
+
+& dotnet publish "windows/src/Clicky.App/Clicky.App.csproj" `
+    -c Release -r win-x64 --self-contained true -p:DebugType=none -o $publishDir
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+
+$exe = Join-Path $publishDir "Clicky.App.exe"
+$version = (Get-Item $exe).VersionInfo.ProductVersion
+Write-Host "Published Clicky $version to $exe"
+
+if ($Shortcuts)
 {
-    $path = Join-Path $publishRoot $file
-    if (Test-Path -LiteralPath $path)
+    $shell = New-Object -ComObject WScript.Shell
+    $targets = @(
+        (Join-Path ([Environment]::GetFolderPath("Programs")) "Clicky.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clicky.lnk")
+    )
+    foreach ($path in $targets)
     {
-        Remove-Item -LiteralPath $path -Force
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = $exe
+        $link.WorkingDirectory = $publishDir
+        $link.IconLocation = "$exe,0"
+        $link.Description = "Clicky - your AI buddy (Ctrl+Alt to talk, Ctrl+Alt+Space to type)"
+        $link.Save()
+        Write-Host "Shortcut: $path"
     }
 }
 
-& dotnet @publishArgs
-if ($LASTEXITCODE -ne 0)
-{
-    throw "dotnet publish failed with exit code $LASTEXITCODE"
-}
-
-$publishedExe = Join-Path $publishRoot "Clicky.App.exe"
-$version = (Get-Item $publishedExe).VersionInfo.ProductVersion
-Write-Host "Published Clicky.App.exe ($version) to $publishRoot"
-
 if ($Launch)
 {
-    Start-Process -FilePath $publishedExe
+    Start-Process -FilePath $exe -WorkingDirectory $publishDir
 }

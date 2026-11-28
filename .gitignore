@@ -32,3 +32,6 @@ graft/
 __pycache__/
 *.pyc
 snapshots/
+
+# Published app (publish-dev.ps1)
+dist/
