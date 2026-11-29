@@ -1,33 +1,47 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Clicky.Companion;
+using Clicky.Overlay;
 
 namespace Clicky.App;
+
+/// <summary>A page of the island's full panel.</summary>
+public enum PanelPage { Chat, Settings, Knowledge, Prompt }
 
 /// <summary>
 /// Clicky's dynamic island: one glass surface at the top of the screen that
 /// shows what Clicky is doing (listening, thinking, speaking, working on a
-/// task, reply ready) as a compact pill, and expands into the prompt and
-/// reply card (Ctrl+Alt+Space, tray "Ask…", or a click on the pill).
+/// task, reply ready) as a compact pill, expands into the prompt and reply
+/// card (Ctrl+Alt+Space, tray "Ask…", or a click on the pill), and grows
+/// further into the full panel: sessions and library on the left, Settings at
+/// the top right, Quit at the bottom (expand button, tray icon, Settings).
 /// Nothing is on screen while Clicky is idle.
+///
+/// All three sizes are the same surface moved by the same springs, so every
+/// change of size is one continuous motion.
 ///
 /// The window is excluded from screen capture, so it can stay open while
 /// Clicky screenshots what is behind it.
 /// </summary>
 public partial class IslandWindow : Window
 {
-    private enum Shape { Hidden, Compact, Expanded }
+    private enum Shape { Hidden, Compact, Expanded, Panel }
     private enum Activity { None, Listening, Thinking, Speaking, Task, Done, Error }
 
     private const double CompactHeight = 36;
     private const double ExpandedRadius = 20;
+    private const double CardWidth = 560;
+    private const double PanelWidth = 900;
+    private const double PanelHeight = 600;
+    private const double SidebarWidth = 232;
 
     private CompanionViewModel _viewModel;
-    private readonly bool _speechAvailable;
+    private bool _speechAvailable;
 
     // Geometry and presence, all sprung so a retarget mid-flight stays smooth.
     private readonly Spring _width = new(CompactHeight);
@@ -35,15 +49,25 @@ public partial class IslandWindow : Window
     private readonly Spring _radius = new(CompactHeight / 2);
     private readonly Spring _presence = new(0, stiffness: 300, dampingRatio: 1, epsilon: 0.002);
     private readonly Spring _expandMix = new(0, stiffness: 340, dampingRatio: 1, epsilon: 0.002);
+    // The panel's own chrome (sidebar, header) fades with this; pages enter with _pageMix.
+    private readonly Spring _panelMix = new(0, stiffness: 260, dampingRatio: 1, epsilon: 0.002);
+    private readonly Spring _pageMix = new(1, stiffness: 300, dampingRatio: 0.9, epsilon: 0.002);
 
     private bool _expanded;
+    private bool _panel;
+    private bool _panelLayout;
+    private bool _firstRun;
+    private PanelPage _page = PanelPage.Chat;
+    private double _cardHeight = 160;
     private bool _showReply;
     private bool _showingTask;
     private bool _hidingForMarkup;
     private bool _alwaysSnap; // design-time renders have no frame clock
+    private bool _syncingNav;
     private DateTime _peekUntil = DateTime.MinValue;
     private Shape _shape = Shape.Hidden;
     private Activity _activity = Activity.None;
+    private SessionStore? _sessions;
 
     private bool _rendering;
     private TimeSpan _lastFrame;
@@ -71,12 +95,22 @@ public partial class IslandWindow : Window
     /// <summary>The user removed their marks, or closed the card (marks no longer needed).</summary>
     public event Action? MarksDiscarded;
 
+    /// <summary>Settings were saved from the panel's Settings page.</summary>
+    public event EventHandler? SettingsSaved;
+
+    /// <summary>The welcome (first-run) panel was closed without saving.</summary>
+    public event EventHandler? FirstRunClosed;
+
     /// <summary>Saved agent names, shown in the Do placeholder and matched after "@".</summary>
     public IReadOnlyList<string> AgentNames { get; set; } = Array.Empty<string>();
 
+    /// <summary>Makes the view model the Settings page edits; called each time the page opens.</summary>
+    public Func<SettingsViewModel>? SettingsFactory { get; set; }
+
     /// <summary>
     /// Design-time only (WpfSnapshot): renders the DataContext without animation.
-    /// A view model whose LlmModelDisplay is "compact" renders the pill; anything else the card.
+    /// The view model's LlmModelDisplay picks what to render: "compact" the pill,
+    /// "panel" / "panel-empty" / "panel-settings" / "panel-knowledge" the panel, anything else the card.
     /// </summary>
     public IslandWindow() : this(new CompanionViewModel(), speechAvailable: true)
     {
@@ -86,7 +120,8 @@ public partial class IslandWindow : Window
             _viewModel.PropertyChanged -= OnViewModelChanged;
             _viewModel = vm;
             _viewModel.PropertyChanged += OnViewModelChanged;
-            var compact = vm.LlmModelDisplay == "compact";
+            var design = vm.LlmModelDisplay ?? "";
+            var compact = design == "compact";
             if (vm.IsAgentRunning)
             {
                 AgentNames = new[] { "daily-brief", "desktop-operator", "research" };
@@ -98,6 +133,19 @@ public partial class IslandWindow : Window
                 if (vm.VoiceState == VoiceState.Idle && !vm.IsAgentRunning)
                     _peekUntil = DateTime.MaxValue;
             }
+            else if (design.StartsWith("panel", StringComparison.Ordinal))
+            {
+                _expanded = _panel = true;
+                Sessions = DesignData.SampleSessions(empty: design == "panel-empty");
+                SettingsFactory = () => new SettingsViewModel(new SecretsStore(), new SettingsStore());
+                _page = design switch
+                {
+                    "panel-settings" => PanelPage.Settings,
+                    "panel-knowledge" => PanelPage.Knowledge,
+                    _ => PanelPage.Chat,
+                };
+                if (_page == PanelPage.Settings) SettingsPage.Load(SettingsFactory(), vm);
+            }
             else
             {
                 _expanded = true;
@@ -107,7 +155,7 @@ public partial class IslandWindow : Window
             UpdateStatus();
             // A mid-grey desktop stand-in, so the glass is judged against something.
             Stage.Background = new SolidColorBrush(Color.FromRgb(0x5A, 0x60, 0x6B));
-            Height = compact ? 110 : vm.ResponseText?.Length > 600 ? 620 : 380;
+            Height = compact ? 110 : _panel ? 690 : vm.ResponseText?.Length > 600 ? 620 : 380;
             Loaded += (_, _) => Evaluate(snap: true);
         };
     }
@@ -118,17 +166,46 @@ public partial class IslandWindow : Window
         _viewModel = viewModel;
         DataContext = viewModel;
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4 };
+        MasterPromptBox.Text = CompanionManager.StructuredPointingSystemPrompt;
 
         // Without a speech service there is nothing to toggle.
-        _speechAvailable = speechAvailable;
-        SpeakReplyCheck.Visibility = speechAvailable ? Visibility.Visible : Visibility.Collapsed;
+        SpeechAvailable = speechAvailable;
 
         _viewModel.PropertyChanged += OnViewModelChanged;
         CompactLayer.SizeChanged += (_, _) => Retarget();
-        ExpandedLayer.SizeChanged += (_, _) => Retarget();
+        ExpandedLayer.SizeChanged += (_, _) =>
+        {
+            if (!_panelLayout && ExpandedLayer.ActualHeight > 0) _cardHeight = ExpandedLayer.ActualHeight;
+            Retarget();
+        };
         Island.MouseEnter += (_, _) => ExtendPeek(TimeSpan.FromSeconds(3));
         Deactivated += (_, _) => OnDeactivated();
+        SettingsPage.SettingsSaved += (_, _) => OnSettingsSaved();
         UpdateStatus();
+    }
+
+    /// <summary>Whether replies can be spoken (a speech service is set up); the option shows only then.</summary>
+    public bool SpeechAvailable
+    {
+        get => _speechAvailable;
+        set
+        {
+            _speechAvailable = value;
+            SpeakReplyCheck.Visibility = value && DoMode.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>The saved sessions the panel lists and the chat page shows.</summary>
+    public SessionStore? Sessions
+    {
+        get => _sessions;
+        set
+        {
+            if (_sessions is not null) _sessions.Changed -= OnSessionsChanged;
+            _sessions = value;
+            if (_sessions is not null) _sessions.Changed += OnSessionsChanged;
+            RefreshSessions();
+        }
     }
 
     private bool IsBusy => _viewModel.VoiceState is not VoiceState.Idle
@@ -161,6 +238,30 @@ public partial class IslandWindow : Window
         ClickyWindows.TakeForeground(this);
         PromptInput.Focus();
         PromptInput.SelectAll();
+    }
+
+    /// <summary>Grows the island into the full panel, on <paramref name="page"/>.</summary>
+    public void OpenPanel(PanelPage page = PanelPage.Chat)
+    {
+        _peekUntil = DateTime.MinValue;
+        var wasShowingPanel = _shape == Shape.Panel && IsVisible;
+        _panel = true;
+        _expanded = true;
+        ShowPage(page, animate: wasShowingPanel);
+        Evaluate();
+        ClickyWindows.TakeForeground(this);
+        if (page == PanelPage.Chat) PromptInput.Focus();
+    }
+
+    /// <summary>
+    /// First launch: the panel opens on Settings as a welcome, with sessions and
+    /// the library locked until the user saves (closing it quits, as before).
+    /// </summary>
+    public void OpenFirstRun()
+    {
+        _firstRun = true;
+        ApplyFirstRunLock();
+        OpenPanel(PanelPage.Settings);
     }
 
     /// <summary>Sends what is in the input box.</summary>
@@ -202,6 +303,7 @@ public partial class IslandWindow : Window
     {
         _hidingForMarkup = true;
         _expanded = false;
+        _panel = false;
         _presence.Snap();
         Hide();
         _shape = Shape.Hidden;
@@ -240,7 +342,7 @@ public partial class IslandWindow : Window
             case nameof(CompanionViewModel.InputLevel):
                 return; // read every frame by the render loop
             case nameof(CompanionViewModel.ResponseText) or nameof(CompanionViewModel.LastError)
-                when _expanded && _showReply:
+                when _expanded && _showReply && !_panelLayout:
                 Dispatcher.InvokeAsync(() => ReplyScroll.ScrollToEnd());
                 break;
         }
@@ -308,10 +410,21 @@ public partial class IslandWindow : Window
     private void Evaluate(bool snap = false)
     {
         _activity = CurrentActivity();
-        _shape = _expanded ? Shape.Expanded : _activity != Activity.None ? Shape.Compact : Shape.Hidden;
+        _shape = _panel ? Shape.Panel
+            : _expanded ? Shape.Expanded
+            : _activity != Activity.None ? Shape.Compact
+            : Shape.Hidden;
 
-        ReplyArea.Visibility = _showReply ? Visibility.Visible : Visibility.Collapsed;
+        // Into the panel the layout switches at once (the island's growth reveals it);
+        // out of it, only once the sidebar has faded (OnRendering), so it never pops.
+        if (_shape == Shape.Panel && !_panelLayout) ApplyLayout(panel: true);
+        UpdatePageVisibility();
         UpdateCompactContent();
+
+        // The panel behaves like a window: other apps can come in front of it.
+        // The pill and the card float above everything, as an island does.
+        var topmost = _shape != Shape.Panel;
+        if (Topmost != topmost) Topmost = topmost;
 
         if (_shape != Shape.Hidden && !IsVisible)
         {
@@ -323,7 +436,7 @@ public partial class IslandWindow : Window
         }
 
         CompactLayer.IsHitTestVisible = _shape == Shape.Compact;
-        ExpandedLayer.IsHitTestVisible = _shape == Shape.Expanded;
+        ExpandedLayer.IsHitTestVisible = _shape is Shape.Expanded or Shape.Panel;
         Retarget();
         if (snap || !SystemParameters.ClientAreaAnimation) SnapAll();
         EnsureRendering();
@@ -333,11 +446,21 @@ public partial class IslandWindow : Window
     {
         switch (_shape)
         {
-            case Shape.Expanded:
-                _width.Target = ExpandedLayer.Width;
-                _height.Target = Math.Max(CompactHeight, ExpandedLayer.ActualHeight);
+            case Shape.Panel:
+                _width.Target = PanelWidth;
+                _height.Target = PanelHeight;
                 _radius.Target = ExpandedRadius;
                 _expandMix.Target = 1;
+                _panelMix.Target = 1;
+                _presence.Target = 1;
+                break;
+            case Shape.Expanded:
+                _width.Target = CardWidth;
+                // While the panel layout is still up (sidebar fading), aim for the card's last height.
+                _height.Target = Math.Max(CompactHeight, _panelLayout ? _cardHeight : ExpandedLayer.ActualHeight);
+                _radius.Target = ExpandedRadius;
+                _expandMix.Target = 1;
+                _panelMix.Target = 0;
                 _presence.Target = 1;
                 break;
             case Shape.Compact:
@@ -345,6 +468,7 @@ public partial class IslandWindow : Window
                 _height.Target = CompactHeight;
                 _radius.Target = CompactHeight / 2;
                 _expandMix.Target = 0;
+                _panelMix.Target = 0;
                 _presence.Target = 1;
                 break;
             default:
@@ -352,6 +476,7 @@ public partial class IslandWindow : Window
                 _height.Target = CompactHeight;
                 _radius.Target = CompactHeight / 2;
                 _expandMix.Target = 0;
+                _panelMix.Target = 0;
                 _presence.Target = 0;
                 break;
         }
@@ -362,10 +487,148 @@ public partial class IslandWindow : Window
     private void SnapAll()
     {
         _width.Snap(); _height.Snap(); _radius.Snap(); _presence.Snap(); _expandMix.Snap();
+        _panelMix.Snap(); _pageMix.Snap();
+        if (_panelLayout && _shape != Shape.Panel) ApplyLayout(panel: false);
         ApplyGeometry();
         AnimateIndicators(0);
         if (_shape == Shape.Hidden && IsVisible) Hide();
     }
+
+    // ===== Panel layout and pages =====
+
+    /// <summary>Switches the expanded layer between the card and the panel arrangement.</summary>
+    private void ApplyLayout(bool panel)
+    {
+        _panelLayout = panel;
+        ExpandedLayer.Width = panel ? PanelWidth : CardWidth;
+        ExpandedLayer.Height = panel ? PanelHeight : double.NaN;
+        SidebarColumn.Width = new GridLength(panel ? SidebarWidth : 0);
+        Sidebar.Visibility = panel ? Visibility.Visible : Visibility.Collapsed;
+        PanelHeader.Visibility = panel ? Visibility.Visible : Visibility.Collapsed;
+        ExpandButton.Visibility = panel ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePageVisibility();
+    }
+
+    private void ShowPage(PanelPage page, bool animate = true)
+    {
+        var changed = page != _page;
+        _page = page;
+        if (page == PanelPage.Settings && SettingsFactory is not null)
+            SettingsPage.Load(SettingsFactory(), _viewModel, _firstRun);
+        if (page == PanelPage.Knowledge)
+            KnowledgePage.Refresh();
+        UpdatePageVisibility();
+
+        // A new page settles in: a short fade and an 8 px rise, on the same spring clock.
+        if (changed && animate && SystemParameters.ClientAreaAnimation && !_alwaysSnap)
+        {
+            _pageMix.Reset(0);
+            _pageMix.Target = 1;
+            EnsureRendering();
+        }
+    }
+
+    private void UpdatePageVisibility()
+    {
+        var page = _panelLayout ? _page : PanelPage.Chat;
+        static Visibility Show(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+
+        ReplyArea.Visibility = Show(!_panelLayout && _showReply);
+        SessionPage.Visibility = Show(_panelLayout && page == PanelPage.Chat);
+        SettingsPage.Visibility = Show(_panelLayout && page == PanelPage.Settings);
+        KnowledgePage.Visibility = Show(_panelLayout && page == PanelPage.Knowledge);
+        PromptPage.Visibility = Show(_panelLayout && page == PanelPage.Prompt);
+
+        // The prompt belongs to the conversation; library and settings pages don't send anything.
+        var composer = Show(page == PanelPage.Chat);
+        ComposerTop.Visibility = composer;
+        ComposerFooter.Visibility = composer;
+
+        PanelTitle.Text = page switch
+        {
+            PanelPage.Settings => _firstRun ? "Welcome to Clicky Claude" : "Settings",
+            PanelPage.Knowledge => "Knowledge",
+            PanelPage.Prompt => "Prompt",
+            _ => _sessions?.Current?.Title is { Length: > 0 } title ? title : "New chat",
+        };
+
+        _syncingNav = true;
+        // One selected row in the sidebar: the session while chatting, the page otherwise.
+        SessionsList.SelectedItem = page == PanelPage.Chat
+            ? _sessionItems.FirstOrDefault(i => i.Id == _sessions?.Current?.Id)
+            : null;
+        SettingsButton.IsChecked = page == PanelPage.Settings;
+        KnowledgeNav.IsChecked = page == PanelPage.Knowledge;
+        PromptNav.IsChecked = page == PanelPage.Prompt;
+        _syncingNav = false;
+    }
+
+    private void ApplyFirstRunLock()
+    {
+        var locked = _firstRun;
+        SessionsList.IsEnabled = !locked;
+        NewChatButton.IsEnabled = !locked;
+        LibraryNav.IsEnabled = !locked;
+        SettingsButton.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+        CollapseButton.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnSettingsSaved()
+    {
+        if (_firstRun)
+        {
+            // Welcome done: unlock the panel and show where conversations go.
+            _firstRun = false;
+            ApplyFirstRunLock();
+            ShowPage(PanelPage.Chat);
+        }
+        SettingsSaved?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ===== Sessions =====
+
+    private void OnSessionsChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(RefreshSessions);
+
+    private void RefreshSessions()
+    {
+        if (_sessions is null)
+        {
+            SessionsList.ItemsSource = null;
+            SessionContent.ShowSession(null, _viewModel.PushToTalkShortcutDisplay);
+            return;
+        }
+
+        var now = DateTimeOffset.Now;
+        var items = _sessions.List().Select(s => new SessionListItem(s.Id, s.Title, s.DayGroup(now))).ToList();
+        var view = new ListCollectionView(items);
+        view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SessionListItem.Group)));
+
+        _sessionItems = items;
+        _syncingNav = true;
+        SessionsList.ItemsSource = view;
+        _syncingNav = false;
+
+        SessionContent.ShowSession(_sessions.Current, _viewModel.PushToTalkShortcutDisplay);
+        UpdatePageVisibility();
+    }
+
+    private void SessionsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingNav || SessionsList.SelectedItem is not SessionListItem item || _sessions is null) return;
+        if (_sessions.Current?.Id != item.Id) _sessions.Open(item.Id);
+        ShowPage(PanelPage.Chat);
+        PromptInput.Focus();
+    }
+
+    private void NewChat_Click(object sender, RoutedEventArgs e)
+    {
+        _sessions?.StartNew();
+        ShowPage(PanelPage.Chat);
+        PromptInput.Focus();
+    }
+
+    private sealed record SessionListItem(string Id, string Title, string Group);
+    private List<SessionListItem> _sessionItems = new();
 
     // ===== Render loop: runs only while something moves =====
 
@@ -393,17 +656,27 @@ public partial class IslandWindow : Window
         _clock += dt;
 
         var motion = SystemParameters.ClientAreaAnimation;
-        foreach (var spring in new[] { _width, _height, _radius, _presence, _expandMix })
+        var springs = new[] { _width, _height, _radius, _presence, _expandMix, _panelMix, _pageMix };
+        foreach (var spring in springs)
         {
             if (motion) spring.Step(dt); else spring.Snap();
         }
+
+        // Leaving the panel: once the sidebar has faded, fall back to the card layout.
+        if (_panelLayout && _shape != Shape.Panel && _panelMix.Value < 0.08)
+        {
+            ApplyLayout(panel: false);
+            Retarget();
+        }
+
         ApplyGeometry();
         var live = AnimateIndicators(dt);
 
-        var settled = _width.IsSettled && _height.IsSettled && _radius.IsSettled && _presence.IsSettled && _expandMix.IsSettled;
+        var settled = springs.All(s => s.IsSettled);
         if (_shape == Shape.Hidden && _presence.Value < 0.01)
         {
             StopRendering();
+            if (_panelLayout) ApplyLayout(panel: false);
             Hide();
             return;
         }
@@ -426,17 +699,29 @@ public partial class IslandWindow : Window
         Island.Opacity = presence;
         IslandScale.ScaleX = IslandScale.ScaleY = 0.86 + 0.14 * presence;
 
+        // Content stays centred while the island grows around it, so every size
+        // change reveals from the middle outward, the way the island itself grows.
+        Canvas.SetLeft(ExpandedLayer, Math.Round((w - ExpandedLayer.Width) / 2));
+
         // Crossfade: the pill's content leaves quickly, the card's arrives once there's room for it.
         var mix = Math.Clamp(_expandMix.Value, 0, 1);
         CompactLayer.Opacity = Math.Clamp(1 - mix * 2.2, 0, 1);
         ExpandedLayer.Opacity = Math.Clamp((mix - 0.4) / 0.6, 0, 1);
+
+        // The panel's own chrome follows the panel spring; a new page rises into place.
+        var panel = Math.Clamp(_panelMix.Value, 0, 1);
+        Sidebar.Opacity = panel;
+        PanelHeader.Opacity = panel;
+        var page = Math.Clamp(_pageMix.Value, 0, 1);
+        PageHost.Opacity = page;
+        PageShift.Y = (1 - page) * 8;
     }
 
     /// <summary>Moves the live indicator for the current activity. Returns true while it needs frames.</summary>
     private bool AnimateIndicators(double dt)
     {
         var a = _activity;
-        var busyInCard = _shape == Shape.Expanded && IsBusy;
+        var busyInCard = _shape is Shape.Expanded or Shape.Panel && IsBusy;
         StatusDot.Visibility = busyInCard ? Visibility.Visible : Visibility.Collapsed;
         if (busyInCard && SystemParameters.ClientAreaAnimation)
             StatusDot.Opacity = 0.45 + 0.55 * (0.5 + 0.5 * Math.Sin(_clock * 4));
@@ -538,13 +823,21 @@ public partial class IslandWindow : Window
 
     private void OnDeactivated()
     {
-        if (_hidingForMarkup || !_expanded || !IsVisible) return;
+        // The panel is a place you work in (copying a key from the browser, say): it stays.
+        if (_hidingForMarkup || !_expanded || _panel || !IsVisible) return;
         Collapse();
     }
 
     /// <summary>Esc or clicking elsewhere: a running turn shrinks back to the pill, otherwise the island leaves.</summary>
     private void Collapse()
     {
+        if (_firstRun)
+        {
+            FirstRunClosed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        _panel = false;
         _expanded = false;
         if (!IsBusy)
         {
@@ -553,6 +846,51 @@ public partial class IslandWindow : Window
         }
         Evaluate();
     }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        // Esc closes; but first it closes an open dropdown, as everywhere else.
+        if (e.Key == Key.Escape && !(Keyboard.FocusedElement is DependencyObject d && IsInOpenDropDown(d)))
+        {
+            Collapse();
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
+    private static bool IsInOpenDropDown(DependencyObject element)
+    {
+        for (var node = element; node is not null; node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node))
+        {
+            if (node is ComboBox { IsDropDownOpen: true }) return true;
+            if (node is ComboBoxItem) return true;
+        }
+        return false;
+    }
+
+    private void ExpandPanel_Click(object sender, RoutedEventArgs e) => OpenPanel(PanelPage.Chat);
+
+    private void CollapsePanel_Click(object sender, RoutedEventArgs e)
+    {
+        _panel = false;
+        _expanded = true;
+        _page = PanelPage.Chat;
+        Evaluate();
+        PromptInput.Focus();
+    }
+
+    private void Settings_Click(object sender, RoutedEventArgs e) =>
+        ShowPage(_page == PanelPage.Settings ? PanelPage.Chat : PanelPage.Settings);
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingNav) return;
+        if (ReferenceEquals(sender, KnowledgeNav)) ShowPage(PanelPage.Knowledge);
+        else if (ReferenceEquals(sender, PromptNav)) ShowPage(PanelPage.Prompt);
+    }
+
+    private void Quit_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
 
     private void PromptInput_TextChanged(object sender, TextChangedEventArgs e)
     {
@@ -583,11 +921,6 @@ public partial class IslandWindow : Window
     {
         switch (e.Key)
         {
-            case Key.Escape:
-                Collapse();
-                e.Handled = true;
-                break;
-
             case Key.Enter when (Keyboard.Modifiers & ModifierKeys.Shift) != 0:
                 var caret = PromptInput.CaretIndex;
                 PromptInput.Text = PromptInput.Text.Insert(caret, Environment.NewLine);
@@ -623,6 +956,11 @@ public partial class IslandWindow : Window
                 _ => _showingTask && _showReply ? "Task finished" : _viewModel.LlmModelDisplay,
             };
         StatusText.ToolTip = StatusText.Text;
+
+        // The panel's chat shows the turn in progress above the recorded ones.
+        var running = _viewModel.VoiceState is VoiceState.Processing or VoiceState.Responding
+            || (_showingTask && _viewModel.IsAgentRunning);
+        SessionContent.ShowLive(running, _viewModel.LastPromptText, _viewModel.ResponseText ?? _viewModel.LastError, StatusText.Text);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -630,6 +968,7 @@ public partial class IslandWindow : Window
         StopRendering();
         _peekTimer?.Stop();
         _viewModel.PropertyChanged -= OnViewModelChanged;
+        if (_sessions is not null) _sessions.Changed -= OnSessionsChanged;
         base.OnClosed(e);
     }
 }

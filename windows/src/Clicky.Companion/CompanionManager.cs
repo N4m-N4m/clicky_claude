@@ -240,6 +240,22 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// <summary>Conversation history, exposed for testing.</summary>
     internal IReadOnlyList<Message> ConversationHistory => _conversationHistory;
 
+    /// <summary>
+    /// Replaces what Claude remembers of the conversation: empty for a new chat,
+    /// or the questions and answers of a reopened session (only the last
+    /// <see cref="MaxConversationHistory"/> are kept, as in a live conversation).
+    /// </summary>
+    public void ReplaceConversation(IEnumerable<Message> messages)
+    {
+        var kept = messages
+            .Where(m => !string.IsNullOrWhiteSpace(m.UserText) && !string.IsNullOrWhiteSpace(m.AssistantText))
+            .TakeLast(MaxConversationHistory)
+            .ToList();
+        _conversationHistory.Clear();
+        _conversationHistory.AddRange(kept);
+        DebugLog.Write($"[SESSION] conversation replaced messages={kept.Count}");
+    }
+
     /// <summary>The active response task, exposed so deterministic tests can await the full turn.</summary>
     internal Task? CurrentResponseTask => _currentResponseTask;
 

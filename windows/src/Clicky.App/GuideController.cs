@@ -100,6 +100,7 @@ internal sealed class GuideController : IGuideView, IDisposable
         _ui.InvokeAsync(() =>
         {
             _overlay?.SetThinking(false);
+            _overlay?.SetGuideStep(number);
             _card.ShowStep(number, instruction, detail);
         });
 
@@ -134,6 +135,7 @@ internal sealed class GuideController : IGuideView, IDisposable
     public void ShowFinished(string message, bool success) => _ui.InvokeAsync(() =>
     {
         _overlay?.SetThinking(false);
+        _overlay?.FinishGuideSteps(success);
         _card.ShowFinished(message, success);
         DebugLog.Write($"[GUIDE] finished success={success} steps={_session.CompletedSteps.Count}");
     });
@@ -164,6 +166,7 @@ internal sealed class GuideController : IGuideView, IDisposable
         _watcher = null;
         _ring = null;
         _overlay?.DrawAnnotations(Array.Empty<OverlayAnnotationTarget>());
+        _overlay?.SetGuideStep(null);
         _card.Close();
         (_llm as IDisposable)?.Dispose();
         _voice.Dispose();

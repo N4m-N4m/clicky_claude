@@ -1,11 +1,13 @@
-namespace Clicky.App;
+namespace Clicky.Overlay;
 
 /// <summary>
 /// A damped spring for UI motion. Unlike a fixed-duration tween it can be
-/// retargeted mid-flight (the island changes size while it is still moving)
-/// without a jump in speed, which is what makes the morph feel liquid.
+/// retargeted mid-flight (the island changes size while it is still moving,
+/// the cursor's state changes while it pops) without a jump in speed, which
+/// is what makes the motion feel liquid. Shared by the island and the
+/// companion cursor so both move with the same physics.
 /// </summary>
-internal sealed class Spring
+public sealed class Spring
 {
     private readonly double _stiffness;
     private readonly double _damping;
@@ -42,9 +44,20 @@ internal sealed class Spring
         if (IsSettled) Snap();
     }
 
+    /// <summary>Jumps to the target and stops.</summary>
     public void Snap()
     {
         Value = Target;
         Velocity = 0;
     }
+
+    /// <summary>Puts the spring at <paramref name="value"/> at rest (the target is unchanged), e.g. to pop from 0.</summary>
+    public void Reset(double value)
+    {
+        Value = value;
+        Velocity = 0;
+    }
+
+    /// <summary>Adds an impulse: the spring swings out and settles back by itself.</summary>
+    public void Kick(double velocity) => Velocity += velocity;
 }

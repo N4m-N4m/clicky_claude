@@ -7,7 +7,7 @@ namespace Clicky.Audio;
 /// <summary>
 /// Enumerates the system's active input (capture) and output (render) audio
 /// endpoints so the user can pick a specific microphone or speaker from
-/// SettingsWindow rather than relying on the Windows default device.
+/// Settings page rather than relying on the Windows default device.
 /// </summary>
 public static class AudioDevices
 {

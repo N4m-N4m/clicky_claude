@@ -21,6 +21,8 @@ public sealed class OverlayWindowManager : IDisposable
     private OverlayPointTarget? _lastSequenceTarget;
     private bool _gamerModeEnabled;
     private bool _disposed;
+    private CompanionCursorState _cursorState = CompanionCursorState.Idle;
+    private int? _guideStep;
     // Must exceed CompanionCursorControl's max flight + linger + fade path so
     // PointingCompleted can advance multi-target sequences before fallback cleanup.
     private const double PointingReturnSeconds = 6.5;
@@ -165,18 +167,49 @@ public sealed class OverlayWindowManager : IDisposable
         }
     }
 
+    /// <summary>Shows Claude's thinking spinner as the cursor follower on every monitor (or stops it).</summary>
+    public void SetThinking(bool thinking)
+    {
+        if (thinking) SetCursorState(CompanionCursorState.Thinking);
+        else if (_cursorState == CompanionCursorState.Thinking) SetCursorState(CompanionCursorState.Idle);
+    }
+
+    /// <summary>Shows what Clicky is doing (listening, thinking, speaking) on the cursor follower.</summary>
+    public void SetCursorState(CompanionCursorState state)
+    {
+        _cursorState = state;
+        foreach (var overlay in _overlays)
+            overlay.CompanionCursor.SetState(state);
+    }
+
+    /// <summary>Microphone level 0..1 while listening; the follower swells and ripples with it.</summary>
+    public void SetInputLevel(double level)
+    {
+        foreach (var overlay in _overlays)
+            overlay.CompanionCursor.SetInputLevel(level);
+    }
+
+    /// <summary>Shows the current guide step number on the cursor (null hides it).</summary>
+    public void SetGuideStep(int? number)
+    {
+        _guideStep = number;
+        foreach (var overlay in _overlays)
+            overlay.CompanionCursor.SetStep(number);
+    }
+
+    /// <summary>Ends the guide's step badge: a check on success, otherwise it just leaves.</summary>
+    public void FinishGuideSteps(bool success)
+    {
+        _guideStep = null;
+        foreach (var overlay in _overlays)
+            overlay.CompanionCursor.FinishSteps(success);
+    }
+
     /// <summary>
     /// Creates overlay windows for all connected monitors and subscribes
     /// to display configuration changes.
     /// Must be called on the WPF dispatcher thread.
     /// </summary>
-    /// <summary>Shows Claude's thinking spinner as the cursor follower on every monitor (or stops it).</summary>
-    public void SetThinking(bool thinking)
-    {
-        foreach (var overlay in _overlays)
-            overlay.CompanionCursor.SetThinking(thinking);
-    }
-
     public void Start()
     {
         CreateOverlays();
@@ -354,7 +387,8 @@ public sealed class OverlayWindowManager : IDisposable
             Logger,
             startPointOverride,
             useSequenceTiming ? SequenceLingerSeconds : null,
-            useSequenceTiming ? SequenceFadeOutSeconds : null);
+            useSequenceTiming ? SequenceFadeOutSeconds : null,
+            returnHome: !_gamerModeEnabled);
         StartPointingReturnTimer();
     }
 
@@ -450,6 +484,9 @@ public sealed class OverlayWindowManager : IDisposable
         foreach (var monitor in monitors)
         {
             var overlay = new OverlayWindow(monitor.Bounds, monitor.DpiScaleX, monitor.DpiScaleY);
+            // A display change mid-turn keeps the state and step on the new overlays.
+            overlay.CompanionCursor.SetState(_cursorState);
+            overlay.CompanionCursor.SetStep(_guideStep);
             overlay.Show();
             overlay.ReassertTopmost();
             _overlays.Add(overlay);

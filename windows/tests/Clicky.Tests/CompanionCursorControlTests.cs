@@ -294,4 +294,132 @@ public class CompanionCursorControlTests
         Assert.Equal(System.Windows.Media.Color.FromRgb(0xC1, 0x5F, 0x3C), CompanionCursorControl.BubbleColor);
         Assert.True(CompanionCursorControl.FlightSwell <= 0.15);
     }
+
+    // ── Rubber-band follow ───────────────────────────────────────────
+
+    private static CursorFollowMotion StepFor(CursorFollowMotion motion, double seconds)
+    {
+        for (var t = 0.0; t < seconds; t += 1.0 / 60) motion.Step(1.0 / 60);
+        return motion;
+    }
+
+    [Fact]
+    public void Follow_TrailsAMovingMouse_ThenCatchesUp()
+    {
+        var motion = new CursorFollowMotion();
+        motion.Snap(new Point(0, 0));
+
+        // Mouse moving right at 1000 DIP/s for half a second.
+        for (var i = 1; i <= 30; i++)
+        {
+            motion.Target = new Point(i * 1000.0 / 60, 0);
+            motion.Step(1.0 / 60);
+        }
+        var lag = motion.Target.X - motion.Position.X;
+        Assert.InRange(lag, 40, 160); // visibly behind, not detached
+
+        StepFor(motion, 2);
+        Assert.True(motion.IsSettled);
+        Assert.Equal(motion.Target, motion.Position);
+    }
+
+    [Fact]
+    public void Follow_SwingsSlightlyPast_WhenTheMouseStops()
+    {
+        var motion = new CursorFollowMotion();
+        motion.Snap(new Point(0, 0));
+        motion.Target = new Point(200, 0);
+
+        var furthest = 0.0;
+        for (var i = 0; i < 120; i++)
+        {
+            motion.Step(1.0 / 60);
+            furthest = Math.Max(furthest, motion.Position.X);
+        }
+        Assert.InRange(furthest - 200, 2, 40); // a rubber-band overshoot, not a bounce-fest
+    }
+
+    [Fact]
+    public void Follow_FarAway_TravelsAtABoundedSpeed()
+    {
+        var motion = new CursorFollowMotion();
+        motion.Snap(new Point(0, 0));
+        motion.Target = new Point(2000, 0);
+
+        var top = 0.0;
+        for (var i = 0; i < 120; i++)
+        {
+            motion.Step(1.0 / 60);
+            top = Math.Max(top, motion.Velocity.Length);
+        }
+        Assert.InRange(top, 1500, 4000);
+        Assert.InRange(motion.Position.X, 1900, 2100);
+    }
+
+    [Fact]
+    public void Follow_SurvivesALongFrame()
+    {
+        var motion = new CursorFollowMotion();
+        motion.Snap(new Point(0, 0));
+        motion.Target = new Point(300, 300);
+        motion.Step(0.5);
+        Assert.True(double.IsFinite(motion.Position.X) && Math.Abs(motion.Position.X) < 1000);
+    }
+
+    [Fact]
+    public void LeanAndStretch_AreBoundedAndNeutralAtRest()
+    {
+        Assert.Equal(0, CursorFollowMotion.Lean(0), 6);
+        Assert.True(CursorFollowMotion.Lean(1e6) <= CursorFollowMotion.MaxLeanDegrees);
+        Assert.True(CursorFollowMotion.Lean(-1e6) >= -CursorFollowMotion.MaxLeanDegrees);
+        Assert.Equal(1, CursorFollowMotion.Stretch(0), 6);
+        Assert.True(CursorFollowMotion.Stretch(1e6) <= 1 + CursorFollowMotion.MaxStretch);
+    }
+
+    [Fact]
+    public void Spring_Kick_SwingsOutAndSettlesBack()
+    {
+        var spring = new Spring(0, stiffness: 160, dampingRatio: 0.32);
+        spring.Kick(260);
+        spring.Step(0.05);
+        Assert.True(spring.Value > 1);
+        for (var i = 0; i < 300; i++) spring.Step(1.0 / 60);
+        Assert.True(spring.IsSettled);
+        Assert.Equal(0, spring.Value, 6);
+    }
+
+    // ── States and steps ─────────────────────────────────────────────
+
+    [Fact]
+    public void SetThinking_MapsOntoTheThinkingState()
+    {
+        RunOnSta(() =>
+        {
+            var control = new CompanionCursorControl();
+            control.SetState(CompanionCursorState.Listening);
+            control.SetThinking(false); // not thinking: listening stays
+            Assert.Equal(CompanionCursorState.Listening, control.State);
+
+            control.SetThinking(true);
+            Assert.True(control.IsThinking);
+            control.SetThinking(false);
+            Assert.Equal(CompanionCursorState.Idle, control.State);
+        });
+    }
+
+    [Fact]
+    public void Steps_CanBeShownChangedAndCleared_WhileHidden()
+    {
+        RunOnSta(() =>
+        {
+            var control = new CompanionCursorControl();
+            control.SetStep(1);
+            control.SetStep(12);
+            control.FinishSteps(success: true);
+            control.SetStep(null);
+            control.SetInputLevel(0.8);
+            Assert.False(control.IsVisible);
+            control.Dispose();
+        });
+    }
 }

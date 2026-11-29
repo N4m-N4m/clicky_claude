@@ -1,19 +1,22 @@
 using System.Windows.Threading;
 using Clicky.Companion;
+using Clicky.Overlay;
 
 namespace Clicky.App;
 
 /// <summary>
 /// Developer aid: with CLICKY_ISLAND_DEMO=1 the island plays one scripted turn
 /// (listen, think, speak, reply peek) straight on the view model, with no
-/// microphone, screenshot or model call. Used to judge the island's motion.
+/// microphone, screenshot or model call. Used to judge the island's motion,
+/// and the companion cursor's: it follows the same turn, then shows guide
+/// step badges and points once so landing and spring-back can be judged too.
 /// </summary>
 internal static class IslandDemo
 {
     public static bool Requested =>
         Environment.GetEnvironmentVariable("CLICKY_ISLAND_DEMO") == "1";
 
-    public static async Task RunAsync(CompanionViewModel vm, Dispatcher dispatcher)
+    public static async Task RunAsync(CompanionViewModel vm, Dispatcher dispatcher, OverlayWindowManager? overlay = null)
     {
         await Task.Delay(1500);
         await dispatcher.InvokeAsync(() => vm.VoiceState = VoiceState.Listening);
@@ -44,5 +47,23 @@ internal static class IslandDemo
         await Task.Delay(3000);
 
         await dispatcher.InvokeAsync(() => vm.VoiceState = VoiceState.Idle);
+        if (overlay is null) return;
+
+        // Guide steps on the cursor, then one point and the spring back home.
+        for (var step = 1; step <= 3; step++)
+        {
+            var n = step;
+            await dispatcher.InvokeAsync(() => overlay.SetGuideStep(n));
+            await Task.Delay(1500);
+        }
+
+        await dispatcher.InvokeAsync(() =>
+        {
+            var screen = overlay.Overlays.FirstOrDefault()?.MonitorBounds;
+            if (screen is { } b)
+                overlay.FlyTo(new System.Windows.Point(b.Left + b.Width * 0.5, b.Top + b.Height * 0.4), b, "this one!");
+        });
+        await Task.Delay(5500);
+        await dispatcher.InvokeAsync(() => overlay.FinishGuideSteps(success: true));
     }
 }

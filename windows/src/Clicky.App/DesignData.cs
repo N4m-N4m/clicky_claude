@@ -72,4 +72,44 @@ public static class DesignData
         LastPromptText = "where is the save button?",
         LastError = "Claude Code exited before finishing the answer. Check that `claude` is installed and signed in (run `claude` then /login).",
     };
+
+    // ===== Panel (the island grown to full size) =====
+
+    public static CompanionViewModel PanelChat() => new() { LlmModelDisplay = "panel" };
+    public static CompanionViewModel PanelEmpty() => new() { LlmModelDisplay = "panel-empty" };
+    public static CompanionViewModel PanelSettings() => new() { LlmModelDisplay = "panel-settings" };
+    public static CompanionViewModel PanelKnowledge() => new() { LlmModelDisplay = "panel-knowledge" };
+
+    /// <summary>
+    /// A throwaway store with sessions across the day groups (the long title tests
+    /// trimming); the newest is current. <paramref name="empty"/> = a new chat.
+    /// </summary>
+    internal static SessionStore SampleSessions(bool empty = false)
+    {
+        var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "clicky-design-sessions", Guid.NewGuid().ToString("N"));
+        var now = DateTimeOffset.Now;
+        var clock = now;
+        var store = new SessionStore(root, () => clock);
+
+        void Session(TimeSpan ago, params SessionTurn[] turns)
+        {
+            clock = now - ago;
+            store.StartNew();
+            foreach (var t in turns) store.Record(t);
+        }
+
+        SessionTurn Ask(string q, string a) => new(clock, SessionTurnMode.Ask, q, a);
+
+        Session(TimeSpan.FromDays(12), Ask("how do I export a gif from photoshop", "File, Export, Save for Web (Legacy). Pick GIF in the preset list."));
+        Session(TimeSpan.FromDays(3), Ask("what does this excel error mean #SPILL!", "The formula wants to fill several cells and something is in the way. Clear the cells below it."));
+        Session(TimeSpan.FromDays(1), new SessionTurn(clock, SessionTurnMode.Guide, "set up a pivot table for this sheet", null));
+        Session(TimeSpan.FromHours(3), Ask("why does my build fail with the type or namespace name could not be found even though the project is referenced in the solution", "The reference is in the solution but not in this project. Right-click Dependencies, Add Project Reference, tick the project, rebuild."));
+        Session(TimeSpan.FromMinutes(20),
+            Ask("why does my build say the type or namespace could not be found?", "That error means the compiler can't see the project that defines the type. Add a project reference, then rebuild."),
+            new SessionTurn(clock, SessionTurnMode.Do, "add the reference for me", "Added a reference from Clicky.App to Clicky.Overlay and rebuilt: 0 errors."),
+            Ask("and where do I see the references?", "In Solution Explorer: expand the project, then Dependencies, then Projects. The one you just added is there."));
+
+        if (empty) store.StartNew();
+        return store;
+    }
 }

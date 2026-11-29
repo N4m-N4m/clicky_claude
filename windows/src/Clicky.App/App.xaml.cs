@@ -20,7 +20,6 @@ public partial class App : Application
 
     private static Mutex? _singleInstanceMutex;
     private TrayIconManager? _trayIconManager;
-    private MainWindow? _mainWindow;
     private CompanionPanelWindow? _companionPanel;
     private CompanionViewModel? _companionViewModel;
     private GlobalPushToTalkHook? _pushToTalkHook;
@@ -29,6 +28,8 @@ public partial class App : Application
     private DispatcherTimer? _permissionPollTimer;
     private AutoUpdateService? _autoUpdateService;
     private IslandWindow? _promptBox;
+    private SessionStore? _sessions;
+    private SessionRecorder? _sessionRecorder;
     private WhisperLocalTranscriber? _whisper;
     private ClickyCommandChannel? _commandChannel;
     private AgentWorkspace? _agentWorkspace;
@@ -87,47 +88,41 @@ public partial class App : Application
         _companionViewModel.HasCompletedOnboarding = _settingsStore.OnboardingComplete;
         _companionViewModel.GamerModeEnabled = _settingsStore.GamerModeEnabled;
 
-        // Check if first-run setup is needed: required keys missing OR not onboarded.
+        // The island is the app's one surface (pill, card, panel); it lives as long as the app.
+        CreateIsland();
+
+        // First run: the panel opens on Settings as a welcome. Saving finishes setup and
+        // starts the rest of the app; closing it quits, so the app is never half set up.
         if (!HasRequiredKeys(_secretsStore, _settingsStore) || !_settingsStore.OnboardingComplete)
         {
-            var vm = new SettingsViewModel(_secretsStore, _settingsStore);
-            var settingsWindow = new SettingsWindow(vm, isFirstRun: true);
-            bool saved = false;
-
-            settingsWindow.SettingsSaved += (_, _) =>
+            void OnFirstRunSaved(object? sender, System.EventArgs args)
             {
-                saved = true;
-                _settingsStore.OnboardingComplete = true;
-                _companionViewModel.HasCompletedOnboarding = true;
+                _promptBox!.SettingsSaved -= OnFirstRunSaved;
+                _promptBox.FirstRunClosed -= OnFirstRunClosed;
+                _settingsStore!.OnboardingComplete = true;
+                _companionViewModel!.HasCompletedOnboarding = true;
                 ClickyAnalytics.TrackOnboardingCompleted();
-            };
-
-            // ShowDialog blocks until the window is closed.
-            // If the user closes via X or Quit without saving, the app exits
-            // (handled in SettingsWindow.OnClosing).
-            settingsWindow.ShowDialog();
-
-            if (!saved)
-            {
-                // The app is shutting down — don't continue initialization.
-                return;
+                InitializeApp(openPanel: false);
             }
+            void OnFirstRunClosed(object? sender, System.EventArgs args) => Shutdown();
+
+            _promptBox!.SettingsSaved += OnFirstRunSaved;
+            _promptBox.FirstRunClosed += OnFirstRunClosed;
+            _promptBox.OpenFirstRun();
+            return;
         }
 
         // All required keys are present — proceed with full app initialization.
-        InitializeApp();
+        InitializeApp(openPanel: true);
     }
 
     /// <summary>
     /// Full app initialization: tray icon, overlay, companion manager, permissions, auto-update.
     /// Called after keys are confirmed to be present (either from prior launch or first-run setup).
     /// </summary>
-    private void InitializeApp()
+    private void InitializeApp(bool openPanel)
     {
-        _mainWindow = new MainWindow(_companionViewModel!);
-        _mainWindow.SettingsRequested += OnSettingsClicked;
-        _mainWindow.GamerModeChanged += OnGamerModeChanged;
-        MainWindow = _mainWindow;
+        _promptBox!.SettingsSaved += OnSettingsWindowSaved;
 
         _companionPanel = new CompanionPanelWindow(_companionViewModel!);
 
@@ -190,12 +185,10 @@ public partial class App : Application
         _permissionPollTimer.Tick += OnPermissionPollTick;
         _permissionPollTimer.Start();
 
-        // Open the real application window on launch. The tray icon remains as
-        // a convenience for reopening the app after the window is hidden.
-        Dispatcher.InvokeAsync(() =>
-        {
-            _mainWindow!.ShowApplicationWindow();
-        }, DispatcherPriority.Loaded);
+        // Open the panel on launch (it was the main window before). The tray icon
+        // reopens it later. After the first-run welcome the panel is already open.
+        if (openPanel)
+            Dispatcher.InvokeAsync(() => _promptBox?.OpenPanel(PanelPage.Chat), DispatcherPriority.Loaded);
 
         // Install the global push-to-talk hook on the dispatcher thread.
         _pushToTalkHook = new GlobalPushToTalkHook(_companionViewModel!.PushToTalkShortcut)
@@ -210,12 +203,16 @@ public partial class App : Application
         _overlayManager.Start();
         _overlayManager.GamerModeEnabled = _settingsStore!.GamerModeEnabled;
 
-        // The follower turns into Claude's spark spinner while Clicky thinks.
+        // The follower shows the turn: ripples while listening, Claude's spark
+        // spinner while thinking, a speech pulse while answering.
         _companionViewModel!.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(CompanionViewModel.VoiceState))
                 Dispatcher.InvokeAsync(() =>
-                    _overlayManager?.SetThinking(_companionViewModel.VoiceState == VoiceState.Processing));
+                    _overlayManager?.SetCursorState(ToCursorState(_companionViewModel.VoiceState)));
+            else if (e.PropertyName == nameof(CompanionViewModel.InputLevel))
+                Dispatcher.InvokeAsync(() =>
+                    _overlayManager?.SetInputLevel(_companionViewModel.InputLevel), DispatcherPriority.Render);
         };
 
         // Build and start the CompanionManager with current keys/config.
@@ -228,7 +225,7 @@ public partial class App : Application
             Dispatcher.InvokeAsync(() => HandleCommandAsync(startupCommand), DispatcherPriority.ApplicationIdle);
 
         if (IslandDemo.Requested)
-            _ = IslandDemo.RunAsync(_companionViewModel!, Dispatcher);
+            _ = IslandDemo.RunAsync(_companionViewModel!, Dispatcher, _overlayManager);
 
         // Set the initial model display name on the ViewModel.
         _companionViewModel!.LlmModelDisplay = GetModelDisplayName(
@@ -288,17 +285,52 @@ public partial class App : Application
         _companionManager.MarkupRequested += (_, _) => StartMarkup(fromPromptBox: false);
         _companionManager.Start();
 
-        // The prompt box depends on whether speech is set up, so rebuild it
-        // alongside the manager.
-        _promptBox?.Close();
-        _promptBox = new IslandWindow(_companionViewModel!, _companionManager.SpeechOutputAvailable);
+        // The island outlives the manager (it may be showing Settings right now);
+        // only what depends on the new configuration is updated.
+        _promptBox!.SpeechAvailable = _companionManager.SpeechOutputAvailable;
+        _promptBox.AgentNames = _agentWorkspace?.AgentNames() ?? Array.Empty<string>();
+
+        // A rebuilt manager starts with no memory: give it the current session back.
+        RestoreConversation();
+    }
+
+    /// <summary>Creates the island once, with its sessions; it is never rebuilt.</summary>
+    private void CreateIsland()
+    {
+        _sessions = new SessionStore();
+        _sessionRecorder = new SessionRecorder(_companionViewModel!, _sessions);
+        _sessions.CurrentSwitched += (_, _) => OnCurrentSessionSwitched();
+
+        _promptBox = new IslandWindow(_companionViewModel!, speechAvailable: HasSpeechOutput(_secretsStore!))
+        {
+            Sessions = _sessions,
+            SettingsFactory = () => new SettingsViewModel(_secretsStore!, _settingsStore!),
+        };
         _promptBox.PromptSubmitted += (text, speak) =>
             _companionManager?.SubmitTypedPrompt(text, speak, _markup is { IsDrawing: false } m && !m.Summary.IsEmpty ? m.Summary : null);
         _promptBox.GuideSubmitted += (goal, speak) => StartGuide(goal, speak);
         _promptBox.DrawRequested += () => StartMarkup(fromPromptBox: true);
         _promptBox.MarksDiscarded += () => _markup?.Clear();
         _promptBox.TaskSubmitted += text => _agentTasks?.Start(text);
-        _promptBox.AgentNames = _agentWorkspace?.AgentNames() ?? Array.Empty<string>();
+    }
+
+    /// <summary>New chat or a reopened session: Claude's memory and the card follow it.</summary>
+    private void OnCurrentSessionSwitched()
+    {
+        RestoreConversation();
+        if (_companionViewModel is null || _companionViewModel.VoiceState != VoiceState.Idle) return;
+        var last = _sessions?.Current?.Turns.LastOrDefault();
+        _companionViewModel.LastPromptText = last?.Prompt;
+        _companionViewModel.ResponseText = last?.Reply;
+        _companionViewModel.ClearError();
+    }
+
+    private void RestoreConversation()
+    {
+        var turns = _sessions?.Current?.Turns ?? new List<SessionTurn>();
+        _companionManager?.ReplaceConversation(turns
+            .Where(t => t.Mode == SessionTurnMode.Ask && t.Reply is not null)
+            .Select(t => new Message(t.Prompt, t.Reply!)));
     }
 
     /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
@@ -393,6 +425,8 @@ public partial class App : Application
     private void StartGuide(string goal, bool speak)
     {
         _guide?.Dispose();
+        try { _sessions?.Record(new SessionTurn(System.DateTimeOffset.Now, SessionTurnMode.Guide, goal, null)); }
+        catch (System.IO.IOException) { /* history must never block a guide */ }
         _promptBox?.HideForMarkup();
         _markup?.Clear();
         _promptBox?.SetMarks(null);
@@ -444,12 +478,6 @@ public partial class App : Application
             if (_companionPanel?.Visibility == Visibility.Visible)
             {
                 _companionPanel.Hide();
-                hidAny = true;
-            }
-
-            if (_mainWindow?.Visibility == Visibility.Visible)
-            {
-                _mainWindow.Hide();
                 hidAny = true;
             }
 
@@ -549,6 +577,15 @@ public partial class App : Application
     /// <summary>
     /// Returns a user-friendly display name for the current (provider, model) pair.
     /// </summary>
+    /// <summary>The companion cursor's look for each voice state.</summary>
+    internal static CompanionCursorState ToCursorState(VoiceState state) => state switch
+    {
+        VoiceState.Listening => CompanionCursorState.Listening,
+        VoiceState.Processing => CompanionCursorState.Thinking,
+        VoiceState.Responding => CompanionCursorState.Speaking,
+        _ => CompanionCursorState.Idle,
+    };
+
     internal static string GetModelDisplayName(string provider, string model) =>
         LlmProviderCatalog.DisplayName(provider, model);
 
@@ -621,11 +658,11 @@ public partial class App : Application
 
     /// <summary>
     /// Called when CompanionManager detects a key-related pipeline error (e.g. 401).
-    /// Surfaces the error to the user and auto-opens SettingsWindow.
+    /// Surfaces the error to the user and opens the panel on Settings.
     /// </summary>
     private void OnPipelineKeyError(object? sender, System.EventArgs e)
     {
-        OpenSettingsWindow(isFirstRun: false);
+        Dispatcher.InvokeAsync(() => _promptBox?.OpenPanel(PanelPage.Settings));
     }
 
     private async Task ProbeMicrophonePermissionAsync()
@@ -654,25 +691,13 @@ public partial class App : Application
 
     private void OnTrayIconClicked(object? sender, System.EventArgs e)
     {
-        _mainWindow?.ShowApplicationWindow();
+        _promptBox?.OpenPanel(PanelPage.Chat);
     }
 
     private void OnSettingsClicked(object? sender, System.EventArgs e)
     {
         ClickyAnalytics.TrackSettingsOpened();
-        OpenSettingsWindow(isFirstRun: false);
-    }
-
-    private void OnGamerModeChanged(object? sender, bool enabled)
-    {
-        if (_settingsStore is not null)
-            _settingsStore.GamerModeEnabled = enabled;
-
-        if (_companionViewModel is not null)
-            _companionViewModel.GamerModeEnabled = enabled;
-
-        if (_overlayManager is not null)
-            _overlayManager.GamerModeEnabled = enabled;
+        _promptBox?.OpenPanel(PanelPage.Settings);
     }
 
     private void OnOverlayTestRequested(object? sender, OverlayTestRequestedEventArgs e)
@@ -701,16 +726,6 @@ public partial class App : Application
             return;
 
         _ = Task.Run(() => _companionManager.RunProviderTimingDiagnosticsAsync());
-    }
-
-    private void OpenSettingsWindow(bool isFirstRun)
-    {
-        if (_settingsStore is null || _secretsStore is null) return;
-
-        var vm = new SettingsViewModel(_secretsStore, _settingsStore);
-        var window = new SettingsWindow(vm, isFirstRun);
-        window.SettingsSaved += OnSettingsWindowSaved;
-        window.Show();
     }
 
     private void OnSettingsWindowSaved(object? sender, System.EventArgs e)
@@ -888,13 +903,8 @@ public partial class App : Application
         _pointingSmokeWindow?.Close();
         _pointingSmokeWindow = null;
         _companionPanel?.Close();
-        if (_mainWindow is not null)
-        {
-            _mainWindow.SettingsRequested -= OnSettingsClicked;
-            _mainWindow.GamerModeChanged -= OnGamerModeChanged;
-            _mainWindow.Close();
-            _mainWindow = null;
-        }
+        _sessionRecorder?.Dispose();
+        _promptBox?.Close();
 
         // Dispose the mutex (releases ownership automatically).
         // Do NOT call ReleaseMutex() — OnExit may run on a different thread

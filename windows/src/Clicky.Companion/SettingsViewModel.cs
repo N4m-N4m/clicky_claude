@@ -13,7 +13,7 @@ using Clicky.Audio;
 namespace Clicky.Companion;
 
 /// <summary>
-/// ViewModel backing the SettingsWindow. Handles field binding, Test button probes,
+/// ViewModel backing the Settings page (SettingsView in the island panel). Handles field binding, Test button probes,
 /// Save/Quit commands, and provider-dependent model list updates.
 /// </summary>
 public sealed class SettingsViewModel : INotifyPropertyChanged

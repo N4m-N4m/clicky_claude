@@ -1,5 +1,6 @@
 using Clicky.App;
 using Clicky.Companion;
+using Clicky.Overlay;
 using Xunit;
 
 namespace Clicky.Tests;
