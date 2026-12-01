@@ -7,19 +7,33 @@ using Clicky.Pointing;
 
 namespace Clicky.Companion;
 
-/// <summary>One step the model wants the user to do.</summary>
-public sealed record GuideStep(
-    string Status,          // "step", "done" or "stuck"
-    bool PreviousStepDone,  // the step before this answer was completed
-    string Instruction,
-    string? Detail,
-    PointDirective? Point);
+/// <summary>One step of a guide's plan.</summary>
+public sealed record GuidePlanStep(string Instruction, string? Detail = null);
+
+/// <summary>The planner's answer: the steps from here to the finished task, or why there are none.</summary>
+public sealed record GuidePlan(
+    string Status,                       // "plan", "done" or "stuck"
+    IReadOnlyList<GuidePlanStep> Steps,
+    string? Finish,                      // the congratulation once every step is done
+    string? Message,                     // for done / stuck: what to tell the user
+    PointDirective? Point);              // the first step's target
+
+/// <summary>The fast checker's answer after the user did something.</summary>
+public sealed record GuideCheck(
+    int DoneThrough,                     // the last plan step (1-based) the screen shows finished
+    bool OnTrack,                        // false: the plan no longer fits the screen, ask the planner
+    string? Note,                        // what the checker sees when off track
+    string? Detail,                      // a hint for the step to do now
+    PointDirective? Point);              // that step's target
 
 /// <summary>Something the user did while a guide was running.</summary>
 public abstract record GuideInput
 {
-    /// <summary>A mouse click at a physical desktop point.</summary>
-    public sealed record Click(Point Position, bool Right) : GuideInput;
+    /// <summary>
+    /// A mouse click at a physical desktop point. <paramref name="Target"/> names what was
+    /// under it, read from the app through UI Automation ("'OK' button"), when it could be.
+    /// </summary>
+    public sealed record Click(Point Position, bool Right, string? Target = null) : GuideInput;
 
     /// <summary>A shortcut or navigation key, e.g. "Ctrl+S", "Enter".</summary>
     public sealed record Keys(string Combination) : GuideInput;
@@ -38,90 +52,191 @@ public abstract record GuideInput
     };
 }
 
+/// <summary>
+/// How a guide ended: its last words, the steps the user finished (an unfinished
+/// one marked), how often a step had to be checked again, and the whole plan as it stood.
+/// </summary>
+public sealed record GuideOutcome(string Message, bool Success, IReadOnlyList<string> Steps, int Retries,
+    IReadOnlyList<string>? Plan = null);
+
 /// <summary>What a guide session shows and does on screen.</summary>
 public interface IGuideView
 {
-    void ShowStep(int number, string instruction, string? detail);
+    void ShowStep(int number, int total, string instruction, string? detail);
     void ShowStatus(string status);
+
+    /// <summary>Before the first step: what the guide is doing first ("Getting to know InDesign first: …").</summary>
+    void ShowPreparing(string text);
     void PointAt(System.Windows.Point screenPoint, Rectangle displayBounds, string label);
     void ClearPointer();
     void ShowFinished(string message, bool success);
     void Speak(string text);
 }
 
-/// <summary>The model side of guides: system prompt and answer parsing.</summary>
+/// <summary>
+/// The model side of guides. Two roles: the planner (the model the user picked)
+/// writes the whole plan once and rewrites it when things go off track; the
+/// checker (a fast, cheap model) looks at each screenshot, says how far the user
+/// got and points at the next target.
+/// </summary>
 public static class GuideProtocol
 {
-    public const string SystemPrompt = """
-        you are clicky, guiding the user through a task on their own computer one step at a time.
-        the user does every step themselves; you never act. you see a fresh screenshot each time
-        they do something (click, press keys, type) and decide what they should do next.
+    public const string PlannerPrompt = """
+        you are clicky, planning a step-by-step guide for a task the user will do themselves on their
+        own computer. you see their screen as it is now. a fast helper then watches every step, moves
+        the guide on and points at targets, but it follows your plan: think it through so the plan is
+        right the first time.
 
         answer with only this json, no other text:
-        {"status":"step"|"done"|"stuck",
-         "previousStepDone":true|false,
-         "instruction":"one short imperative sentence, e.g. click the File menu",
-         "detail":"optional half sentence of help, or empty",
+        {"status":"plan"|"done"|"stuck",
+         "steps":[{"instruction":"one short imperative sentence, e.g. click the File menu","detail":"optional half sentence of help, or empty"}],
+         "finish":"a short congratulation for when every step is done",
+         "message":"only for done or stuck: what to tell the user",
          "point":{"x":0,"y":0,"screen":1,"label":"1-3 words"} or null}
 
         rules:
-        - status "step": the next thing to do. if the current step is not finished yet (the
-          screen shows it wasn't done, or they did something else), set previousStepDone false
-          and repeat or rephrase the current step, adjusted to what is on screen now.
-        - status "done": the whole task is complete; instruction is a short congratulation.
-        - status "stuck": you can't continue (wrong app, error, missing permission); instruction
-          says what the user should do.
-        - one action per step: one click, one shortcut, or one thing to type.
-        - point at the exact element to use, in that screenshot's pixel coordinates (origin top
-          left; the image labels give the size and screen number). use null when there's nothing
-          to point at (for example "type your name").
-        - plain words, no markdown. never ask the user to type passwords or payment details for you.
+        - plan every step from what the screen shows now to the finished task, in order. if steps
+          already done are listed, plan only what is left.
+        - one action per step: one click, one shortcut, or one thing to type. a step that takes several
+          inputs (selecting several items, dragging, opening a menu then choosing in it) says so.
+        - name menus, panels, buttons, editors and modes exactly as the app labels them. apps that draw
+          their own interface (blender, 3d and video tools, games) show state in headers, highlighted
+          buttons, selection outlines and the status bar.
+        - when you are asked to revise the plan, something went off track: start from what the screen
+          shows now, and add a step that gets the user back on course when needed.
+        - when the user failed a step several times, split it into smaller moves or say exactly where
+          the control is.
+        - point is the target of the first step in your list, in that screenshot's pixel coordinates
+          (origin top left; the image labels give the size and screen number). null when there is
+          nothing to point at (for example "type your name").
+        - status "done": the screen shows the task is already complete. status "stuck": it can't be
+          done from here (wrong app, missing feature, an error); message says what the user should do.
+        - clicky's notes about the app (when given) say how it is built, what it calls things and where
+          it shows state: use them. app state lines are read from the app itself through ui automation
+          and are more reliable than the picture for window titles, open dialogs and menus.
+        - at most 25 steps. plain words, no markdown. never ask the user to type passwords or payment
+          details for you.
         """;
 
-    public static string BuildUserText(string goal, IReadOnlyList<string> completed, string? currentStep, string trigger)
+    public const string CheckerPrompt = """
+        you are clicky's step checker. the user is doing a task themselves by following a numbered
+        plan. after each thing they do you get a fresh screenshot and decide how far they got.
+        answer quickly, with only this json, no other text:
+        {"doneThrough":0,"onTrack":true,"note":"","detail":"","point":{"x":0,"y":0,"screen":1,"label":"1-3 words"} or null}
+
+        rules:
+        - doneThrough: the number of the last plan step the screen shows finished. when the current
+          step isn't finished yet (partway through a step that takes several inputs, or the user did
+          something else) it is the current step's number minus one. it may jump ahead when the user
+          did several steps at once.
+        - onTrack false only when the plan no longer fits the screen: an error or dialog the plan
+          doesn't expect, the wrong app or document, the user took another route, or the control a
+          step needs isn't there. note then says what you see, in one short sentence, and the plan
+          gets rewritten. a step that simply isn't done yet is still on track.
+        - point: the element for the step the user should do now (the one after doneThrough), in that
+          screenshot's pixel coordinates (origin top left; the image labels give the size and screen
+          number). null when there is nothing to point at or it isn't visible.
+        - detail: when the user tried the step and missed, half a sentence of help; otherwise empty.
+        - read state from headers, highlighted buttons, selection outlines, open menus and the status bar.
+        - app state lines and the names of clicked controls come from the app itself through ui
+          automation: trust them for window titles, open dialogs and menus, the focused control and what
+          was clicked; use the screenshot for everything else. recent actions show the path so far.
+        """;
+
+    public static string BuildPlanText(string goal, IReadOnlyList<string> completed, string? currentStep,
+        string trigger, string? problem, GuideContext? context = null)
     {
         var sb = new StringBuilder();
         sb.Append("task: ").AppendLine(goal);
+        if (context?.AppNotes is { Length: > 0 } notes) sb.AppendLine("clicky's notes about this app:").AppendLine(notes.Trim());
         if (completed.Count > 0)
         {
             sb.AppendLine("steps already done:");
             for (var i = 0; i < completed.Count; i++) sb.Append(i + 1).Append(". ").AppendLine(completed[i]);
         }
-        if (currentStep is not null) sb.Append("current step: ").AppendLine(currentStep);
+        if (problem is not null)
+        {
+            sb.Append("revise the plan. what went wrong: ").AppendLine(problem);
+            if (currentStep is not null) sb.Append("the step the user was on: ").AppendLine(currentStep);
+        }
+        AppendContext(sb, context);
         sb.Append("what just happened: ").AppendLine(trigger);
         return sb.ToString();
     }
 
-    /// <summary>Reads the model's json (tolerates text or code fences around it).</summary>
-    public static GuideStep? Parse(string response)
+    private static void AppendContext(StringBuilder sb, GuideContext? context)
+    {
+        if (context?.AppState is { Length: > 0 } state) sb.AppendLine("app state (from the app itself):").AppendLine(state.Trim());
+        if (context?.RecentActions is { Count: > 0 } actions)
+        {
+            sb.AppendLine("recent actions (oldest first):");
+            foreach (var a in actions) sb.Append("- ").AppendLine(a);
+        }
+    }
+
+    public static string BuildCheckText(string goal, IReadOnlyList<GuidePlanStep> plan, int currentIndex, string trigger,
+        GuideContext? context = null)
+    {
+        var sb = new StringBuilder();
+        sb.Append("task: ").AppendLine(goal);
+        sb.AppendLine("plan:");
+        for (var i = 0; i < plan.Count; i++)
+        {
+            sb.Append(i + 1).Append(". ").Append(plan[i].Instruction);
+            if (i < currentIndex) sb.Append("  (done)");
+            else if (i == currentIndex) sb.Append("  (current step)");
+            sb.AppendLine();
+        }
+        AppendContext(sb, context);
+        sb.Append("what just happened: ").AppendLine(trigger);
+        return sb.ToString();
+    }
+
+    /// <summary>Reads the planner's json (tolerates text or code fences around it).</summary>
+    public static GuidePlan? ParsePlan(string response)
+    {
+        using var doc = ParseObject(response);
+        if (doc is null) return null;
+        var root = doc.RootElement;
+        var status = Str(root, "status") ?? "plan";
+        var steps = new List<GuidePlanStep>();
+        if (root.TryGetProperty("steps", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in list.EnumerateArray())
+            {
+                var instruction = item.ValueKind == JsonValueKind.String ? item.GetString() : Str(item, "instruction");
+                if (string.IsNullOrWhiteSpace(instruction)) continue;
+                steps.Add(new GuidePlanStep(instruction.Trim(), Blank(Str(item, "detail"))));
+            }
+        }
+        var message = Blank(Str(root, "message"));
+        if (status == "plan" && steps.Count == 0) return null;
+        if (status != "plan" && message is null) return null;
+        return new GuidePlan(status, steps, Blank(Str(root, "finish")), message, ReadPoint(root));
+    }
+
+    /// <summary>Reads the checker's json (tolerates text or code fences around it).</summary>
+    public static GuideCheck? ParseCheck(string response)
+    {
+        using var doc = ParseObject(response);
+        if (doc is null) return null;
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("doneThrough", out var d) || !d.TryGetInt32(out var doneThrough)) return null;
+        var onTrack = !root.TryGetProperty("onTrack", out var t) || t.ValueKind != JsonValueKind.False;
+        return new GuideCheck(Math.Max(0, doneThrough), onTrack, Blank(Str(root, "note")), Blank(Str(root, "detail")), ReadPoint(root));
+    }
+
+    private static JsonDocument? ParseObject(string response)
     {
         var start = response.IndexOf('{');
         var end = response.LastIndexOf('}');
         if (start < 0 || end <= start) return null;
         try
         {
-            using var doc = JsonDocument.Parse(response[start..(end + 1)]);
-            var root = doc.RootElement;
-            string? Str(JsonElement e, string name) =>
-                e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-            var status = Str(root, "status") ?? "step";
-            var instruction = Str(root, "instruction");
-            if (string.IsNullOrWhiteSpace(instruction)) return null;
-
-            PointDirective? point = null;
-            if (root.TryGetProperty("point", out var p) && p.ValueKind == JsonValueKind.Object &&
-                p.TryGetProperty("x", out var x) && x.TryGetInt32(out var xi) &&
-                p.TryGetProperty("y", out var y) && y.TryGetInt32(out var yi))
-            {
-                int? screen = p.TryGetProperty("screen", out var s) && s.TryGetInt32(out var si) ? si : null;
-                point = new PointDirective { X = xi, Y = yi, ScreenNumber = screen, Label = Str(p, "label") ?? "here" };
-            }
-
-            var previousDone = root.TryGetProperty("previousStepDone", out var d) && d.ValueKind == JsonValueKind.True;
-            var detail = Str(root, "detail");
-            return new GuideStep(status, previousDone, instruction.Trim(),
-                string.IsNullOrWhiteSpace(detail) ? null : detail.Trim(), point);
+            var doc = JsonDocument.Parse(response[start..(end + 1)]);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object) return doc;
+            doc.Dispose();
+            return null;
         }
         catch (JsonException)
         {
@@ -129,64 +244,161 @@ public static class GuideProtocol
         }
     }
 
+    private static string? Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    private static PointDirective? ReadPoint(JsonElement root)
+    {
+        if (root.TryGetProperty("point", out var p) && p.ValueKind == JsonValueKind.Object &&
+            p.TryGetProperty("x", out var x) && x.TryGetInt32(out var xi) &&
+            p.TryGetProperty("y", out var y) && y.TryGetInt32(out var yi))
+        {
+            int? screen = p.TryGetProperty("screen", out var s) && s.TryGetInt32(out var si) ? si : null;
+            return new PointDirective { X = xi, Y = yi, ScreenNumber = screen, Label = Str(p, "label") ?? "here" };
+        }
+        return null;
+    }
+
     /// <summary>Plain description of an input for the model (no typed characters).</summary>
     public static string DescribeInput(GuideInput input, IReadOnlyList<CapturedScreen> screens) => input switch
     {
         GuideInput.Click c when MarkupContext.ToScreenshotPixels(c.Position, screens) is { } at =>
-            $"the user {(c.Right ? "right-" : "")}clicked at x={at.Pixel.X}, y={at.Pixel.Y} on screen {at.ScreenNumber}",
-        GuideInput.Click c => $"the user {(c.Right ? "right-" : "")}clicked",
+            $"the user {(c.Right ? "right-" : "")}clicked{On(c)} at x={at.Pixel.X}, y={at.Pixel.Y} on screen {at.ScreenNumber}",
+        GuideInput.Click c => $"the user {(c.Right ? "right-" : "")}clicked{On(c)}",
         GuideInput.Keys k => $"the user pressed {k.Combination}",
         GuideInput.Typing => "the user typed some text",
         _ => "the user did something",
     };
+
+    private static string On(GuideInput.Click c) => c.Target is { Length: > 0 } t ? " " + t : "";
 }
 
 /// <summary>
-/// A step-by-step guide. Each time the user does something (click, keys,
-/// typing pause), the screen is looked at again and the model says whether
-/// the step is done and what comes next.
+/// What a guide knows besides the screenshot: Clicky's notes about the app (from
+/// mapping it once), its state read through UI Automation, and the path so far.
+/// </summary>
+public sealed record GuideContext(string? AppNotes = null, string? AppState = null, IReadOnlyList<string>? RecentActions = null);
+
+/// <summary>
+/// A step-by-step guide. The planner model writes the whole plan once (a
+/// replayed guide reuses an earlier plan instead). Each time the user does
+/// something (click, keys, typing pause) the fast checker model looks at the
+/// screen, moves the guide on and points at the next target. When the checker
+/// says the plan no longer fits, or the user keeps missing a step, the planner
+/// revises what is left of it.
 /// </summary>
 public sealed class GuideSession : IDisposable
 {
     public const int MaxSteps = 40;
 
+    /// <summary>Checks of one step that found it not done before the planner is asked to make it easier.</summary>
+    public const int RetriesBeforeReplan = 3;
+
+    /// <summary>Plan revisions in a row, with no step finished in between, before the guide gives up.</summary>
+    public const int MaxReplansWithoutProgress = 3;
+
+    /// <summary>Plan revisions in all, a backstop for a guide that keeps drifting.</summary>
+    public const int MaxReplans = 15;
+
+    /// <summary>How many of the user's last actions the models see.</summary>
+    public const int HistoryLength = 8;
+
+    private const string StartTrigger = "the guide just started; plan it";
+    private const string ReplayTrigger = "the guide just started again from an earlier plan: check where the user is and point at the step to do now";
+    private const string SkipTrigger = "the user skipped a step and wants the next one; point at the step to do now";
+
     private readonly string _goal;
-    private readonly ILlmClient _llm;
+    private readonly ILlmClient _planner;
+    private readonly ILlmClient _checker;
     private readonly Func<CancellationToken, Task<IReadOnlyList<CapturedScreen>>> _capture;
     private readonly IGuideView _view;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<CancellationToken, Task<string?>>? _appState;
+    private readonly Func<Action<string>, CancellationToken, Task<string?>>? _learnApp;
+    private readonly List<string> _history = new();
+    private string? _appNotes;
+    private bool _learned;
+    private int _replansWithoutProgress;
     private readonly CancellationTokenSource _stop = new();
-    private readonly List<string> _completed = new();
+    private readonly List<GuidePlanStep> _plan = new();
     private readonly object _lock = new();
     private CancellationTokenSource? _pending;
     private GuideInput? _pendingInput;
     private bool _evaluating;
     private int _evaluations;
+    private int _index;
+    private int _stepMisses;
+    private string? _finish;
+    private string? _shownInstruction;
+    private System.Windows.Point? _lastPoint;
 
+    /// <summary>Pixels within which a repeated step's target counts as the same spot.</summary>
+    private const double SamePlaceDistance = 48;
+
+    /// <param name="planner">Writes and revises the plan (the model the user picked).</param>
+    /// <param name="checker">Checks each step and points (a fast model); may be the planner.</param>
+    /// <param name="plan">An earlier plan to replay: no planning call unless it stops fitting.</param>
+    /// <param name="appState">Reads the app's state through UI Automation (title, dialogs, focus) at each look.</param>
+    /// <param name="learnApp">Runs once before planning: returns Clicky's notes about the app in front,
+    /// mapping it first when it has none (reporting progress through the callback).</param>
     public GuideSession(
         string goal,
-        ILlmClient llm,
+        ILlmClient planner,
+        ILlmClient checker,
         Func<CancellationToken, Task<IReadOnlyList<CapturedScreen>>> capture,
         IGuideView view,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        IReadOnlyList<string>? plan = null,
+        Func<CancellationToken, Task<string?>>? appState = null,
+        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null)
     {
         _goal = goal;
-        _llm = llm;
+        _appState = appState;
+        _learnApp = learnApp;
+        _planner = planner;
+        _checker = checker;
         _capture = capture;
         _view = view;
         _delay = delay ?? Task.Delay;
+        if (plan is not null)
+            _plan.AddRange(plan.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => new GuidePlanStep(s.Trim())));
     }
 
     public string Goal => _goal;
-    public string? CurrentStep { get; private set; }
-    public int StepNumber => _completed.Count + 1;
+    public string? CurrentStep => _index < _plan.Count ? _plan[_index].Instruction : null;
+    public int StepNumber => _index + 1;
     public bool IsFinished { get; private set; }
-    public IReadOnlyList<string> CompletedSteps => _completed;
+    public IReadOnlyList<string> CompletedSteps => _plan.Take(_index).Select(s => s.Instruction).ToList();
+
+    /// <summary>Every step of the plan as it stands (finished, current and still to come).</summary>
+    public IReadOnlyList<string> Plan => _plan.Select(s => s.Instruction).ToList();
+
+    /// <summary>Times the planner was asked to rewrite the plan after it went off track.</summary>
+    public int Replans { get; private set; }
+
+    /// <summary>What the guide said when it ended, and whether the task got done (null while running).</summary>
+    public string? FinishMessage { get; private set; }
+    public bool? Succeeded { get; private set; }
+
+    /// <summary>Times a step was checked and found not done yet: a high count means the guide was unclear.</summary>
+    public int Retries { get; private set; }
+
+    /// <summary>The result once finished; null while the guide runs.</summary>
+    public GuideOutcome? Outcome => FinishMessage is null ? null : new GuideOutcome(FinishMessage, Succeeded == true,
+        CurrentStep is not null && Succeeded != true
+            ? CompletedSteps.Append(CurrentStep + " (not finished)").ToList()
+            : CompletedSteps,
+        Retries, Plan);
+
+    /// <summary>Raised when the plan is written or revised (off the UI thread).</summary>
+    public event Action<IReadOnlyList<string>>? PlanChanged;
 
     /// <summary>Raised once when the guide ends (done, stuck, stopped or failed).</summary>
     public event Action? Ended;
 
-    public Task StartAsync() => EvaluateAsync("the guide just started; give the first step");
+    public Task StartAsync() => EvaluateCoreAsync(null, _plan.Count > 0 ? ReplayTrigger : StartTrigger, skip: false);
 
     /// <summary>
     /// The user did something. After the input's settle delay (restarted by
@@ -216,11 +428,11 @@ public sealed class GuideSession : IDisposable
         {
             return; // newer input restarted the wait
         }
-        await EvaluateAsync(input).ConfigureAwait(false);
+        await EvaluateCoreAsync(input, null, skip: false).ConfigureAwait(false);
     }
 
     /// <summary>The user wants the next step without doing this one.</summary>
-    public Task SkipAsync() => EvaluateAsync("the user skipped the current step (treat it as done) and wants the next one");
+    public Task SkipAsync() => EvaluateCoreAsync(null, SkipTrigger, skip: true);
 
     public void Stop()
     {
@@ -228,10 +440,7 @@ public sealed class GuideSession : IDisposable
         Finish("Guide stopped.", success: false);
     }
 
-    private Task EvaluateAsync(GuideInput input) => EvaluateCoreAsync(input, null);
-    private Task EvaluateAsync(string trigger) => EvaluateCoreAsync(null, trigger);
-
-    private async Task EvaluateCoreAsync(GuideInput? input, string? trigger)
+    private async Task EvaluateCoreAsync(GuideInput? input, string? trigger, bool skip)
     {
         lock (_lock)
         {
@@ -254,32 +463,39 @@ public sealed class GuideSession : IDisposable
                 return;
             }
 
-            _view.ShowStatus("Looking…");
-            var screens = await _capture(_stop.Token).ConfigureAwait(false);
-            var what = trigger ?? GuideProtocol.DescribeInput(input!, screens);
-            var labeled = screens.Select(s => new CapturedScreen
+            if (skip && _plan.Count > 0)
             {
-                ImageBytes = s.ImageBytes,
-                Label = $"{s.Label} (image dimensions: {s.ScreenshotPixelWidth}x{s.ScreenshotPixelHeight} pixels)",
-                IsCursorScreen = s.IsCursorScreen,
-                DisplayBounds = s.DisplayBounds,
-                ScreenshotPixelWidth = s.ScreenshotPixelWidth,
-                ScreenshotPixelHeight = s.ScreenshotPixelHeight,
-            }).ToList();
-
-            var response = new StringBuilder();
-            await foreach (var delta in _llm.SendAsync(Array.Empty<Message>(), labeled, GuideProtocol.SystemPrompt,
-                               GuideProtocol.BuildUserText(_goal, _completed, CurrentStep, what), _stop.Token).ConfigureAwait(false))
-                response.Append(delta);
-
-            var step = GuideProtocol.Parse(response.ToString());
-            if (step is null)
-            {
-                DebugLog.Write($"[GUIDE] unreadable answer chars={response.Length}");
-                _view.ShowStatus("Didn't catch that. Do the step, or press Skip.");
-                return;
+                _index++;
+                _stepMisses = 0;
+                if (_index >= _plan.Count)
+                {
+                    Finish(_finish ?? "That was the last step.", success: true);
+                    return;
+                }
+                ShowStep(missed: false); // at once; the check below points at it
             }
-            Apply(step, screens);
+
+            if (!_learned)
+            {
+                _learned = true;
+                if (_learnApp is not null)
+                {
+                    try { _appNotes = await _learnApp(_view.ShowPreparing, _stop.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { DebugLog.Write("[GUIDE] learning the app failed", ex); }
+                }
+            }
+
+            _view.ShowStatus(_plan.Count == 0 ? "Planning…" : "Looking…");
+            var stateTask = ReadAppStateAsync();
+            var screens = Label(await _capture(_stop.Token).ConfigureAwait(false));
+            var state = await stateTask.ConfigureAwait(false);
+            var what = trigger ?? GuideProtocol.DescribeInput(input!, screens);
+            var context = new GuideContext(_appNotes, state, _history.ToList());
+            if (input is not null) Remember($"during step {StepNumber}: {what}");
+
+            if (_plan.Count == 0) await PlanAsync(screens, what, problem: null, context).ConfigureAwait(false);
+            else await CheckAsync(screens, what, userActed: input is not null, context).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -300,45 +516,172 @@ public sealed class GuideSession : IDisposable
                 _pendingInput = null;
             }
             if (again is not null && !IsFinished)
-                await EvaluateAsync(again).ConfigureAwait(false);
+                await EvaluateCoreAsync(again, null, skip: false).ConfigureAwait(false);
         }
     }
 
-    private void Apply(GuideStep step, IReadOnlyList<CapturedScreen> screens)
+    private void Remember(string action)
     {
-        if (step.PreviousStepDone && CurrentStep is not null)
-            _completed.Add(CurrentStep);
+        _history.Add(action);
+        if (_history.Count > HistoryLength) _history.RemoveAt(0);
+    }
 
-        DebugLog.Write($"[GUIDE] status={step.Status} previousDone={step.PreviousStepDone} step={StepNumber} point={(step.Point is null ? "none" : "yes")}");
+    /// <summary>The app's own state, or null; never lets a slow or broken app hold up the guide.</summary>
+    private async Task<string?> ReadAppStateAsync()
+    {
+        if (_appState is null) return null;
+        try { return await _appState(_stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { DebugLog.Write("[GUIDE] app state failed", ex); return null; }
+    }
 
-        switch (step.Status)
+    private static List<CapturedScreen> Label(IReadOnlyList<CapturedScreen> screens) => screens.Select(s => new CapturedScreen
+    {
+        ImageBytes = s.ImageBytes,
+        Label = $"{s.Label} (image dimensions: {s.ScreenshotPixelWidth}x{s.ScreenshotPixelHeight} pixels)",
+        IsCursorScreen = s.IsCursorScreen,
+        DisplayBounds = s.DisplayBounds,
+        ScreenshotPixelWidth = s.ScreenshotPixelWidth,
+        ScreenshotPixelHeight = s.ScreenshotPixelHeight,
+    }).ToList();
+
+    private async Task<string> AskAsync(ILlmClient llm, IReadOnlyList<CapturedScreen> screens, string systemPrompt, string text)
+    {
+        var response = new StringBuilder();
+        await foreach (var delta in llm.SendAsync(Array.Empty<Message>(), screens, systemPrompt, text, _stop.Token).ConfigureAwait(false))
+            response.Append(delta);
+        return response.ToString();
+    }
+
+    /// <summary>Writes the plan (first time) or rewrites what is left of it (<paramref name="problem"/> says why).</summary>
+    private async Task PlanAsync(IReadOnlyList<CapturedScreen> screens, string what, string? problem, GuideContext? context = null)
+    {
+        // Rewrites are fine while the user keeps getting through steps; give up only
+        // when several in a row changed nothing (or after very many in all).
+        if (problem is not null)
         {
-            case "done":
-                Finish(step.Instruction, success: true);
-                return;
-            case "stuck":
-                Finish(step.Instruction, success: false);
-                return;
+            Replans++;
+            _replansWithoutProgress++;
         }
-
-        if (_completed.Count >= MaxSteps)
+        if (_replansWithoutProgress > MaxReplansWithoutProgress || Replans > MaxReplans)
         {
-            Finish("That's a lot of steps, so I stopped the guide here.", success: false);
+            Finish("I keep losing track of this one, so I stopped the guide. Try asking about the part that's stuck.", success: false);
             return;
         }
 
-        var firstStep = CurrentStep is null;
-        var changed = step.Instruction != CurrentStep;
-        CurrentStep = step.Instruction;
-        _view.ShowStep(StepNumber, step.Instruction, step.Detail);
-        _view.ShowStatus(firstStep || step.PreviousStepDone ? "Your turn" : "Not quite yet. Your turn");
+        var completed = CompletedSteps;
+        var text = GuideProtocol.BuildPlanText(_goal, completed, CurrentStep, what, problem, context);
+        var answer = await AskAsync(_planner, screens, GuideProtocol.PlannerPrompt, text).ConfigureAwait(false);
+        var plan = GuideProtocol.ParsePlan(answer);
+        if (plan is null)
+        {
+            DebugLog.Write($"[GUIDE] unreadable plan chars={answer.Length}");
+            if (_plan.Count == 0) Finish("I couldn't work out the steps for this. Try saying it another way.", success: false);
+            else _view.ShowStatus("Didn't catch that. Do the step, or press Skip.");
+            return;
+        }
 
-        if (step.Point is { } p && PointTagParser.ConvertToScreenCoordinatesDetailed(p, screens) is { } converted)
-            _view.PointAt(new System.Windows.Point(converted.ScreenPoint.X, converted.ScreenPoint.Y), converted.DisplayBounds, p.Label);
-        else
-            _view.ClearPointer();
+        DebugLog.Write($"[GUIDE] plan status={plan.Status} steps={plan.Steps.Count} revision={Replans} done={completed.Count}");
+        switch (plan.Status)
+        {
+            case "done":
+                Finish(plan.Message ?? plan.Finish ?? "Looks like that's already done.", success: true);
+                return;
+            case "stuck":
+                Finish(plan.Message ?? "I can't guide this from here.", success: false);
+                return;
+        }
 
+        _plan.RemoveRange(_index, _plan.Count - _index);
+        _plan.AddRange(plan.Steps.Take(Math.Max(1, MaxSteps - _index)));
+        _finish = plan.Finish ?? _finish;
+        _stepMisses = 0;
+        PlanChanged?.Invoke(Plan);
+        ShowStep(missed: false);
+        Point(plan.Point, screens);
+    }
+
+    private async Task CheckAsync(IReadOnlyList<CapturedScreen> screens, string what, bool userActed, GuideContext context)
+    {
+        var text = GuideProtocol.BuildCheckText(_goal, _plan, _index, what, context);
+        var answer = await AskAsync(_checker, screens, GuideProtocol.CheckerPrompt, text).ConfigureAwait(false);
+        var check = GuideProtocol.ParseCheck(answer);
+        if (check is null)
+        {
+            DebugLog.Write($"[GUIDE] unreadable check chars={answer.Length}");
+            _view.ShowStatus("Didn't catch that. Do the step, or press Skip.");
+            return;
+        }
+
+        var before = _index;
+        if (check.DoneThrough > _index)
+        {
+            _index = Math.Min(check.DoneThrough, _plan.Count);
+            _replansWithoutProgress = 0;
+        }
+        DebugLog.Write($"[GUIDE] check step={before + 1} doneThrough={check.DoneThrough} onTrack={check.OnTrack} point={(check.Point is null ? "none" : "yes")}");
+
+        if (_index >= _plan.Count)
+        {
+            Finish(_finish ?? "All done.", success: true);
+            return;
+        }
+
+        if (!check.OnTrack)
+        {
+            _view.ShowStatus("Rethinking…");
+            await PlanAsync(screens, what, check.Note ?? "the screen no longer matches the plan", context).ConfigureAwait(false);
+            return;
+        }
+
+        var missed = userActed && _index == before;
+        if (missed)
+        {
+            Retries++;
+            if (++_stepMisses >= RetriesBeforeReplan)
+            {
+                _view.ShowStatus("Rethinking…");
+                await PlanAsync(screens, what,
+                    $"the user tried the current step {_stepMisses} times without finishing it, so it is too hard or unclear", context).ConfigureAwait(false);
+                return;
+            }
+        }
+        else if (_index != before)
+        {
+            _stepMisses = 0;
+        }
+
+        ShowStep(missed, check.Detail);
+        Point(check.Point, screens);
+    }
+
+    /// <summary>Shows the current step; speaks it only when it changed.</summary>
+    private void ShowStep(bool missed, string? hint = null)
+    {
+        var step = _plan[_index];
+        var changed = step.Instruction != _shownInstruction;
+        if (changed) _lastPoint = null;
+        _shownInstruction = step.Instruction;
+        _view.ShowStep(_index + 1, _plan.Count, step.Instruction, hint ?? step.Detail);
+        _view.ShowStatus(missed ? "Not quite yet. Your turn" : "Your turn");
         if (changed) _view.Speak(step.Instruction);
+    }
+
+    /// <summary>Rings the current step's target; a repeated step aimed at about the same place keeps the ring still.</summary>
+    private void Point(PointDirective? point, IReadOnlyList<CapturedScreen> screens)
+    {
+        if (point is { } p && PointTagParser.ConvertToScreenCoordinatesDetailed(p, screens) is { } converted)
+        {
+            var target = new System.Windows.Point(converted.ScreenPoint.X, converted.ScreenPoint.Y);
+            if (_lastPoint is { } last && (last - target).Length < SamePlaceDistance) return;
+            _lastPoint = target;
+            _view.PointAt(target, converted.DisplayBounds, p.Label);
+        }
+        else
+        {
+            _lastPoint = null;
+            _view.ClearPointer();
+        }
     }
 
     private void Finish(string message, bool success)
@@ -348,7 +691,10 @@ public sealed class GuideSession : IDisposable
             if (IsFinished) return;
             IsFinished = true;
         }
+        FinishMessage = message;
+        Succeeded = success;
         _stop.Cancel();
+        DebugLog.Write($"[GUIDE] finished success={success} steps={_index}/{_plan.Count} retries={Retries} replans={Replans}");
         _view.ClearPointer();
         _view.ShowFinished(message, success);
         if (success) _view.Speak(message);

@@ -79,6 +79,98 @@ public partial class SettingsView : UserControl
 
     public bool IsFirstRun => _firstRun;
 
+    // ===== Claude accounts =====
+
+    private ClaudeAccountStore? _accounts;
+    private ClaudeAccountSignIn? _signIn;
+    private bool _signingIn;
+
+    /// <summary>Shows the Claude accounts (only while the Claude service is picked) and refreshes who each one is.</summary>
+    public void ShowAccounts(ClaudeAccountStore? accounts, ClaudeAccountSignIn? signIn)
+    {
+        if (_accounts is not null) _accounts.Changed -= OnAccountsChanged;
+        _accounts = accounts;
+        _signIn = signIn;
+        if (_accounts is not null) _accounts.Changed += OnAccountsChanged;
+        ProviderCombo.SelectionChanged -= OnProviderChanged;
+        ProviderCombo.SelectionChanged += OnProviderChanged;
+        RefreshAccounts();
+        if (_signIn is not null && !_signingIn) _ = _signIn.RefreshAsync();
+    }
+
+    private void OnProviderChanged(object sender, SelectionChangedEventArgs e) => RefreshAccounts();
+
+    private void OnAccountsChanged(object? sender, EventArgs e) => Dispatcher.InvokeAsync(RefreshAccounts);
+
+    private void RefreshAccounts()
+    {
+        var claude = ProviderCombo.SelectedValue as string is null or LlmProviderCatalog.ClaudeCode;
+        AccountsSection.Visibility = _accounts is not null && claude ? Visibility.Visible : Visibility.Collapsed;
+        if (_accounts is null) return;
+
+        var list = _accounts.Accounts;
+        var current = _accounts.Current;
+        AccountsList.ItemsSource = list.Select((a, i) => new AccountItem(a, i, a.Id == current.Id, _accounts.RestingUntil(a))).ToList();
+        AddAccountButton.IsEnabled = !_signingIn;
+    }
+
+    private async void AddAccount_Click(object sender, RoutedEventArgs e)
+    {
+        if (_signIn is null || _signingIn) return;
+        _signingIn = true;
+        AddAccountButton.IsEnabled = false;
+        // The browser may still be signed in as the first account: say which one to use.
+        AccountMessage.Text = "Sign in with the other account in the browser that opens, then come back.";
+        try
+        {
+            var result = await _signIn.AddAsync();
+            AccountMessage.Text = result.Message;
+        }
+        finally
+        {
+            _signingIn = false;
+            RefreshAccounts();
+        }
+    }
+
+    private void AccountUseFirst_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AccountItem item }) _accounts?.MoveToFront(item.Id);
+    }
+
+    private void AccountRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: AccountItem item } || _accounts is null) return;
+        _accounts.Remove(item.Id);
+        AccountMessage.Text = $"Removed {item.Name}.";
+    }
+
+    /// <summary>One account row: who it is, whether it is in use or resting, and what can be done with it.</summary>
+    public sealed class AccountItem(ClaudeAccount account, int index, bool inUse, DateTimeOffset? restingUntil)
+    {
+        public string Id { get; } = account.Id;
+        public string Name { get; } = account.Email ?? (account.IsDefault ? "Your Claude Code sign-in" : "Claude account");
+        public bool InUse { get; } = inUse;
+
+        public string State { get; } = restingUntil is { } until
+            ? $"Usage limit reached · back {When(until)}"
+            : string.Join(" · ", new[]
+            {
+                inUse ? "In use" : null,
+                account.Plan is { Length: > 0 } plan ? char.ToUpperInvariant(plan[0]) + plan[1..] : null,
+                account.IsDefault && account.Email is not null ? "Claude Code's own sign-in" : null,
+            }.Where(s => s is not null));
+
+        public bool HasState => State.Length > 0;
+        public bool CanMoveUp { get; } = index > 0;
+        public bool CanRemove { get; } = !account.IsDefault;
+
+        private static string When(DateTimeOffset at) =>
+            at.Date == DateTimeOffset.Now.Date
+                ? "at " + at.ToLocalTime().ToString("t", System.Globalization.CultureInfo.CurrentCulture)
+                : at.ToLocalTime().ToString("ddd, t", System.Globalization.CultureInfo.CurrentCulture);
+    }
+
     // -- Saved key placeholder toggle --
 
     private void UpdateSavedKeyVisibility()

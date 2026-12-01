@@ -45,6 +45,10 @@ static async Task<JsonRpcResponse> HandleAsync(JsonRpcRequest request, JsonSeria
             "clicky.explainScreen" => await ExplainScreenAsync(request.Params, jsonOptions),
             "clicky.pointToTarget" => await PointToTargetAsync(request.Params, jsonOptions),
             "clicky.executeAction" => await ExecuteActionAsync(request.Params, jsonOptions),
+            // UI Automation: inspect and drive open apps in the background (no mouse/keyboard).
+            "clicky.listWindows" => new WindowsUiAutomationService().ListWindows(),
+            "clicky.inspectWindow" => new WindowsUiAutomationService().Inspect(request.Params),
+            "clicky.uiaAction" => new WindowsUiAutomationService().Act(request.Params),
             _ => throw new BridgeProtocolException(new BridgeProtocolError("method_not_found", $"unknown method: {request.Method}", false)),
         };
 

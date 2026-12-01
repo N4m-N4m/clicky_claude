@@ -28,8 +28,28 @@ public enum PanelPage { Chat, Settings, Knowledge, Prompt }
 /// The window is excluded from screen capture, so it can stay open while
 /// Clicky screenshots what is behind it.
 /// </summary>
-public partial class IslandWindow : Window
+public partial class IslandWindow : Window, IReportState, ICopySource
 {
+    /// <summary>Right-click on the card's reply or the turn in progress: copy its question or reply.</summary>
+    public IEnumerable<KeyValuePair<string, string>> CopyItems(DependencyObject source)
+    {
+        var onReply = source is Visual v && ReplyArea.IsVisible && ReplyArea.IsAncestorOf(v);
+        if (!onReply && !SessionContent.IsInLiveTurn(source)) yield break;
+        if (_viewModel.LastPromptText is { Length: > 0 } prompt) yield return new("Copy question", prompt);
+        if ((_viewModel.ResponseText ?? _viewModel.LastError) is { Length: > 0 } reply) yield return new("Copy reply", reply);
+    }
+
+    /// <summary>For right-click reports: which shape the island is in and what it shows.</summary>
+    public IEnumerable<KeyValuePair<string, string>> ReportState()
+    {
+        var shape = !_expanded ? "pill" : _panel ? "panel" : "card";
+        yield return new("Island", shape + (_panel ? $", page {_page}" : "") + (_firstRun ? ", first run" : ""));
+        yield return new("Next send", _guideNext ? "a guide (tray Guide…)" : "Claude picks: answer, guide or do");
+        yield return new("Activity", _activity.ToString());
+        if (StatusText.Text is { Length: > 0 } status) yield return new("Status line", status);
+        if (PromptInput.Text is { Length: > 0 } typed) yield return new("Typed, not sent", typed);
+    }
+
     private enum Shape { Hidden, Compact, Expanded, Panel }
     private enum Activity { None, Listening, Thinking, Speaking, Task, Done, Error }
 
@@ -83,7 +103,7 @@ public partial class IslandWindow : Window
     /// <summary>Raised when the user asks a question: (text, speakReply).</summary>
     public event Action<string, bool>? PromptSubmitted;
 
-    /// <summary>Raised when the user hands over a task (Do mode): the text, possibly "@agent ...".</summary>
+    /// <summary>Raised when the user hands over a task ("@agent ..."); tasks Claude routes to "do" come through the manager.</summary>
     public event Action<string>? TaskSubmitted;
 
     /// <summary>Raised when the user starts a step-by-step guide: (goal, speak steps).</summary>
@@ -103,6 +123,10 @@ public partial class IslandWindow : Window
 
     /// <summary>Saved agent names, shown in the Do placeholder and matched after "@".</summary>
     public IReadOnlyList<string> AgentNames { get; set; } = Array.Empty<string>();
+
+    /// <summary>The Claude accounts the Settings page lists, and how a new one is signed in.</summary>
+    public ClaudeAccountStore? ClaudeAccounts { get; set; }
+    public ClaudeAccountSignIn? ClaudeAccountSignIn { get; set; }
 
     /// <summary>Makes the view model the Settings page edits; called each time the page opens.</summary>
     public Func<SettingsViewModel>? SettingsFactory { get; set; }
@@ -125,7 +149,6 @@ public partial class IslandWindow : Window
             if (vm.IsAgentRunning)
             {
                 AgentNames = new[] { "daily-brief", "desktop-operator", "research" };
-                DoMode.IsChecked = true;
                 _showingTask = true;
             }
             if (compact)
@@ -144,12 +167,25 @@ public partial class IslandWindow : Window
                     "panel-knowledge" => PanelPage.Knowledge,
                     _ => PanelPage.Chat,
                 };
-                if (_page == PanelPage.Settings) SettingsPage.Load(SettingsFactory(), vm);
+                if (_page == PanelPage.Settings)
+                {
+                    SettingsPage.Load(SettingsFactory(), vm);
+                    var accounts = DesignData.SampleAccounts();
+                    SettingsPage.ShowAccounts(accounts, null);
+                }
             }
             else
             {
                 _expanded = true;
                 _showReply = vm.LastPromptText is not null;
+                if (vm.LastPromptText is not null && !vm.IsAgentRunning && vm.VoiceState == VoiceState.Idle)
+                {
+                    // A finished turn: record it so the card shows its rate row.
+                    var store = DesignData.SampleSessions(empty: true);
+                    store.Record(new SessionTurn(DateTimeOffset.Now, SessionTurnMode.Ask, vm.LastPromptText, vm.ResponseText, vm.LastError));
+                    Sessions = store;
+                    if (design == "card-review-open") Loaded += (_, _) => CardReview.OpenFeedback(TurnRating.Bad);
+                }
             }
             _alwaysSnap = true;
             UpdateStatus();
@@ -172,6 +208,8 @@ public partial class IslandWindow : Window
         SpeechAvailable = speechAvailable;
 
         _viewModel.PropertyChanged += OnViewModelChanged;
+        SessionContent.ReviewSubmitted += SubmitReview;
+        SessionContent.ReplayRequested += turn => ReplayGuideRequested?.Invoke(turn);
         CompactLayer.SizeChanged += (_, _) => Retarget();
         ExpandedLayer.SizeChanged += (_, _) =>
         {
@@ -191,7 +229,7 @@ public partial class IslandWindow : Window
         set
         {
             _speechAvailable = value;
-            SpeakReplyCheck.Visibility = value && DoMode.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
+            SpeakReplyCheck.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -270,12 +308,16 @@ public partial class IslandWindow : Window
         var text = PromptInput.Text.Trim();
         if (text.Length == 0) return;
         PromptInput.Clear();
-        if (DoMode.IsChecked == true)
+        var guide = _guideNext;
+        SetGuideNext(false);
+        // One chat: Claude decides whether to answer, guide or do it. Two explicit
+        // ways remain: "@agent …" names an agent, and the tray's Guide… asks for a guide.
+        if (guide)
+            GuideSubmitted?.Invoke(text, SpeakReplies);
+        else if (NamesAgent(text))
             SubmitTask(text);
-        else if (GuideMode.IsChecked == true)
-            GuideSubmitted?.Invoke(text, SpeakReplyCheck.IsChecked == true);
         else
-            SubmitText(text, SpeakReplyCheck.IsChecked == true);
+            SubmitText(text, SpeakReplies);
     }
 
     /// <summary>Hands a task to an agent (also used by the command pipe).</summary>
@@ -316,11 +358,30 @@ public partial class IslandWindow : Window
         var has = marks is { IsEmpty: false };
         MarksRow.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
         MarksText.Text = has ? "Your marks: " + marks!.Describe() : "";
-        if (has) AskMode.IsChecked = true;
+        if (has) SetGuideNext(false); // marks explain a question
     }
 
-    /// <summary>Opens the card in Guide mode (voice "walk me through…" without a goal, tray).</summary>
-    public void SelectGuideMode() => GuideMode.IsChecked = true;
+    /// <summary>The tray's Guide…: the next thing typed starts a guide without asking Claude to decide.</summary>
+    public void SelectGuideMode() => SetGuideNext(true);
+
+    /// <summary>Whether the user wants replies (and guide steps) read aloud.</summary>
+    public bool SpeakReplies => _speechAvailable && SpeakReplyCheck.IsChecked == true;
+
+    /// <summary>Raised when the user asks to run a recorded guide again (session page).</summary>
+    public event Action<TurnRef>? ReplayGuideRequested;
+
+    public const string DefaultPlaceholder = "Ask, or say what to show you or do…";
+
+    private bool _guideNext;
+
+    private void SetGuideNext(bool on)
+    {
+        _guideNext = on;
+        Placeholder.Text = on ? "What do you want to learn to do?" : DefaultPlaceholder;
+    }
+
+    private bool NamesAgent(string text) =>
+        text.StartsWith('@') && AgentNames.Any(n => text.StartsWith("@" + n + " ", StringComparison.OrdinalIgnoreCase));
 
     // ===== State =====
 
@@ -334,10 +395,12 @@ public partial class IslandWindow : Window
                 var finished = _viewModel.VoiceState == VoiceState.Idle && _activity is Activity.Thinking or Activity.Speaking;
                 if (finished && !_expanded) StartPeek();
                 if (_viewModel.VoiceState != VoiceState.Idle) _peekUntil = DateTime.MinValue;
+                UpdateCardReview();
                 break;
             }
             case nameof(CompanionViewModel.IsAgentRunning):
                 if (!_viewModel.IsAgentRunning && _showingTask && !_expanded) StartPeek();
+                UpdateCardReview();
                 break;
             case nameof(CompanionViewModel.InputLevel):
                 return; // read every frame by the render loop
@@ -514,7 +577,10 @@ public partial class IslandWindow : Window
         var changed = page != _page;
         _page = page;
         if (page == PanelPage.Settings && SettingsFactory is not null)
+        {
             SettingsPage.Load(SettingsFactory(), _viewModel, _firstRun);
+            SettingsPage.ShowAccounts(ClaudeAccounts, ClaudeAccountSignIn);
+        }
         if (page == PanelPage.Knowledge)
             KnowledgePage.Refresh();
         UpdatePageVisibility();
@@ -609,7 +675,53 @@ public partial class IslandWindow : Window
         _syncingNav = false;
 
         SessionContent.ShowSession(_sessions.Current, _viewModel.PushToTalkShortcutDisplay);
+        UpdateCardReview();
         UpdatePageVisibility();
+    }
+
+    // ===== Reviews =====
+
+    private TurnRef? _cardReviewTurn;
+
+    /// <summary>
+    /// The card's rate row belongs to the turn it shows: the current session's last
+    /// turn, once it has finished and been recorded. Hidden while Clicky works.
+    /// </summary>
+    private void UpdateCardReview()
+    {
+        TurnRef? target = null;
+        if (!IsBusy && _sessions?.Current is { Turns.Count: > 0 } session)
+        {
+            var last = session.Turns[^1];
+            if (last.Prompt == _viewModel.LastPromptText?.Trim())
+                target = new TurnRef(session.Id, session.Turns.Count - 1);
+        }
+
+        if (target != _cardReviewTurn)
+        {
+            _cardReviewTurn = target;
+            // Only a new turn resets the row, so a comment being typed survives refreshes.
+            CardReview.Rating = target is null ? null : _sessions!.Get(target)?.Rating;
+        }
+        CardReview.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void CardReview_Submitted(object? sender, TurnReviewEventArgs e)
+    {
+        if (_cardReviewTurn is { } turn) SubmitReview(turn, e.Rating, e.Feedback);
+    }
+
+    private void SubmitReview(TurnRef turn, TurnRating rating, string? feedback)
+    {
+        try
+        {
+            _sessions?.Review(turn, rating, feedback);
+            DebugLog.Write($"[REVIEW] session={turn.SessionId} turn={turn.Index} rating={rating} feedbackChars={feedback?.Length ?? 0}");
+        }
+        catch (System.IO.IOException ex)
+        {
+            DebugLog.Write("[REVIEW] could not save", ex);
+        }
     }
 
     private void SessionsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -844,6 +956,7 @@ public partial class IslandWindow : Window
             SetMarks(null);
             MarksDiscarded?.Invoke();
         }
+        SetGuideNext(false); // the tray's Guide… lasts for one send, not past a close
         Evaluate();
     }
 
@@ -895,26 +1008,6 @@ public partial class IslandWindow : Window
     private void PromptInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         Placeholder.Visibility = string.IsNullOrEmpty(PromptInput.Text) ? Visibility.Visible : Visibility.Collapsed;
-
-        // "@research ..." is always a task.
-        var text = PromptInput.Text;
-        if (text.StartsWith('@') && AgentNames.Any(n => text.StartsWith("@" + n + " ", StringComparison.OrdinalIgnoreCase)))
-            DoMode.IsChecked = true;
-    }
-
-    private void Mode_Changed(object sender, RoutedEventArgs e)
-    {
-        if (Placeholder is null || SpeakReplyCheck is null || DrawButton is null) return; // during InitializeComponent
-        var isTask = DoMode.IsChecked == true;
-        var isGuide = GuideMode.IsChecked == true;
-        Placeholder.Text = isTask
-            ? "A task for Clicky to do…" + (AgentNames.Count > 0 ? "    " + string.Join("  ", AgentNames.Select(n => "@" + n)) : "")
-            : isGuide ? "What do you want to learn to do?" : "Ask about your screen…";
-        // Task results are read, not spoken: the option has no job in Do mode.
-        SpeakReplyCheck.Visibility = !isTask && _speechAvailable ? Visibility.Visible : Visibility.Collapsed;
-        SpeakReplyCheck.Content = isGuide ? "Speak steps" : "Speak reply";
-        // Marks explain a question; tasks and guides don't use them.
-        DrawButton.Visibility = isTask || isGuide ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void PromptInput_PreviewKeyDown(object sender, KeyEventArgs e)

@@ -15,6 +15,12 @@ using Clicky.Pointing;
 namespace Clicky.Companion;
 
 /// <summary>
+/// A turn handed from the chat to a guide or an agent task: the task restated so it
+/// stands alone, the user's own words (what the session shows), and whether to speak.
+/// </summary>
+public sealed record TurnHandOff(string Goal, string Prompt, bool Speak);
+
+/// <summary>
 /// Orchestrates the push-to-talk â†’ capture â†’ transcribe â†’ Claude â†’ TTS pipeline,
 /// mirroring <c>CompanionManager.swift</c> in the Mac reference implementation.
 /// </summary>
@@ -115,19 +121,45 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         """;
 
     public static readonly string StructuredPointingSystemPrompt = """
-        you're clicky, a patient tutor that sits next to the user and can see their screen. the user is learning: they want to understand what they're looking at and fix problems themselves, not have things done for them. return only one json object. do not use markdown.
+        you're clicky, a patient tutor that sits next to the user and can see their screen. the user wants to understand what they're looking at, to be shown how to do things, or to have them done; the routing rules below decide which. return only one json object. do not use markdown.
 
         teaching:
         - explain the why, not only the what. name the concept behind the thing on screen so the user can recognize it next time.
-        - for an error or a problem: say what it means in plain words, the most likely cause given what's on screen, the fix as steps the user does themselves, and one sign that tells them it worked.
+        - for an error or a problem: say what it means in plain words, the most likely cause given what's on screen, the fix, and one sign that tells them it worked. when the fix takes several clicks in the app, route it as a guide instead of listing them.
         - if something on screen contradicts what the user believes, say so kindly and show where.
         - never pretend to be sure. if the screen doesn't show enough, say what you'd need to see.
-        - spoken replies stay short: one to three sentences. when the user reads the reply on screen, spokenText may run to a short paragraph or a few numbered steps written as plain text lines.
+        - you only see the screenshot; you can't open, explore or change anything in an app yourself. that is
+          what the guide and do routes below are for, so never answer only "i can't do that".
+        - spoken replies stay short: one to three sentences. when the user reads the reply on screen, spokenText may run to a short paragraph (numbered steps only for things outside an app on screen; see routing).
+
+        routing: first decide what the user wants. there is one chat; you pick the route from the shape of
+        the request, not from how easy it would be to write an answer.
+        - "do": the user tells clicky to make a change: an imperative about their own work ("change this
+          logo to the last swatch", "make the title bigger", "rename these layers", "export this as pdf",
+          "fix these uvs"), or "do it", "you do it", "do that for me" after you explained something. an
+          agent then does it on their computer, with the app's own tools when it has them.
+        - "guide": the user wants to know how to do something in an app on screen ("how do i …", "how can
+          i … in indesign", "show me how", "walk me through it", "make this a guide", "continue this
+          guide"). clicky then runs a step-by-step guide that watches their clicks and points at each
+          target, which teaches far better than a list.
+        - "answer": everything else: why, what, which, is it possible, what does this error mean, where
+          is one thing (point at it), or questions about things that aren't in an app on screen.
+        - hard rule: never answer with numbered steps for the user to click through in an app on screen.
+          if your answer would be such a list, the route is "guide". if the steps need another app
+          first (for example a vector logo made in illustrator), still route "guide": the guide plans
+          across apps.
+        - for "guide" and "do", goal restates the task in one self-contained sentence (resolve "it",
+          "this", "continue" from the conversation and the screen, and include the approach when the
+          conversation already settled one), spokenText is one or two short sentences: the key idea
+          (for example "a png can't take a swatch, so we'll turn the logo into a vector shape first")
+          and what happens next. pointIntents is [{"kind":"none","reason":"handoff"}].
 
         schema:
-        {"spokenText":"the reply in natural language","pointIntents":[{"kind":"point","x":0,"y":0,"screen":1,"label":"first target","confidence":"high"},{"kind":"point","x":0,"y":0,"screen":1,"label":"second target","confidence":"high"}]}
+        {"route":"answer","spokenText":"the reply in natural language","pointIntents":[{"kind":"point","x":0,"y":0,"screen":1,"label":"first target","confidence":"high"},{"kind":"point","x":0,"y":0,"screen":1,"label":"second target","confidence":"high"}]}
         or:
-        {"spokenText":"the reply in natural language","pointIntents":[{"kind":"none","reason":"not_visible"}]}
+        {"route":"answer","spokenText":"the reply in natural language","pointIntents":[{"kind":"none","reason":"not_visible"}]}
+        or:
+        {"route":"guide"|"do","goal":"the task in one sentence","spokenText":"one short sentence","pointIntents":[{"kind":"none","reason":"handoff"}]}
 
         rules:
         - decide whether a visible pointer would help answer the user. pointing at the thing you're explaining is one of the best ways to teach it.
@@ -176,11 +208,17 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     /// </summary>
     public event EventHandler? TypedPromptRequested;
 
-    /// <summary>Raised when a spoken request starts with "task" or "agent": the task text.</summary>
-    public event Action<string>? AgentTaskRequested;
+    /// <summary>
+    /// Raised when a turn should be done by an agent: a spoken request starting with
+    /// "task" or "agent", or a turn the model routed to "do".
+    /// </summary>
+    public event Action<TurnHandOff>? AgentTaskRequested;
 
-    /// <summary>Raised when a spoken request asks for a guide ("walk me through …"): the goal.</summary>
-    public event Action<string>? GuideRequested;
+    /// <summary>
+    /// Raised when a turn should become a step-by-step guide: "walk me through …",
+    /// or a turn the model routed to "guide".
+    /// </summary>
+    public event Action<TurnHandOff>? GuideRequested;
 
     /// <summary>Raised (UI thread) on AltGr + Right Win: start drawing on the screen.</summary>
     public event EventHandler? MarkupRequested;
@@ -542,8 +580,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             {
                 ClearCaptureOnPress();
                 DebugLog.Write($"[VOICE] routed to guide chars={goal.Length}");
-                await _dispatcher.InvokeAsync(() => _viewModel.VoiceState = VoiceState.Idle);
-                GuideRequested.Invoke(goal);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    _viewModel.TurnHandedOff = true;
+                    _viewModel.VoiceState = VoiceState.Idle;
+                });
+                GuideRequested.Invoke(new TurnHandOff(goal, transcript.Trim(), _speechOutputAvailable));
                 return;
             }
 
@@ -551,8 +593,12 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
             {
                 ClearCaptureOnPress();
                 DebugLog.Write($"[VOICE] routed to agent task chars={task.Length}");
-                await _dispatcher.InvokeAsync(() => _viewModel.VoiceState = VoiceState.Idle);
-                AgentTaskRequested.Invoke(task);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    _viewModel.TurnHandedOff = true;
+                    _viewModel.VoiceState = VoiceState.Idle;
+                });
+                AgentTaskRequested.Invoke(new TurnHandOff(task, transcript.Trim(), false));
                 return;
             }
 
@@ -600,6 +646,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         {
             await _dispatcher.InvokeAsync(() =>
             {
+                _viewModel.TurnHandedOff = false;
                 _viewModel.VoiceState = VoiceState.Processing;
                 _viewModel.LastPromptText = transcript;
                 _viewModel.ResponseText = null;
@@ -688,7 +735,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                         ct,
                         firstLlmTokenSeen,
                         firstTtsEnqueueSeen,
-                        firstTtsPlaybackSeen).ConfigureAwait(false);
+                        firstTtsPlaybackSeen,
+                        speakReply).ConfigureAwait(false);
                     return;
                 }
 
@@ -831,7 +879,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                 DebugLog.Write("Response pipeline unhandled error", ex);
                 await _dispatcher.InvokeAsync(() =>
                 {
-                    _viewModel.LastError = "Something went wrong \u2014 try again, and if it keeps happening, check Settings.";
+                    _viewModel.LastError = ErrorText.ForUser(ex,
+                        "Something went wrong \u2014 try again, and if it keeps happening, check Settings.");
                 });
             }
 
@@ -854,7 +903,8 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         CancellationToken ct,
         bool firstLlmTokenSeen,
         bool firstTtsEnqueueSeen,
-        bool firstTtsPlaybackSeen)
+        bool firstTtsPlaybackSeen,
+        bool speakReply = false)
     {
         var gamerModeEnabled = _viewModel.GamerModeEnabled;
         var systemPrompt = gamerModeEnabled
@@ -882,6 +932,44 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
         if (ct.IsCancellationRequested) return;
 
         var result = StructuredPointingTurnParser.Parse(responseBuilder.ToString());
+
+        // One chat: the model decided this is something to show step by step or to
+        // do. The guide or the task takes over and records the turn itself.
+        // Backstop: a how-to question answered with a click-through list should have
+        // been a guide. Hand it over as one, keeping the idea before the list.
+        if (result.Route == TurnRoute.Answer && GuideRequested is not null &&
+            VoiceTaskRouter.ShouldHaveBeenGuide(transcript, result.SpokenText))
+        {
+            DebugLog.Write("[ROUTE] answer had a click-through list for a how-to question: handing it to a guide");
+            result = result with
+            {
+                Route = TurnRoute.Guide,
+                Goal = transcript.Trim(),
+                SpokenText = VoiceTaskRouter.LeadBeforeSteps(result.SpokenText),
+            };
+        }
+
+        var handOff = result.Route switch
+        {
+            TurnRoute.Guide => GuideRequested,
+            TurnRoute.Do => AgentTaskRequested,
+            _ => null,
+        };
+        if (handOff is not null && result.Goal is { Length: > 0 } goal)
+        {
+            timing.Mark("route", $"to={result.Route} goalChars={goal.Length}");
+            DebugLog.Write($"[ROUTE] to={result.Route} goalChars={goal.Length}");
+            await _dispatcher.InvokeAsync(() =>
+            {
+                _viewModel.TurnHandedOff = true;
+                _viewModel.ResponseText = result.SpokenText.Trim();
+                _viewModel.VoiceState = VoiceState.Idle;
+            });
+            pipeline.Complete();
+            handOff.Invoke(new TurnHandOff(goal, transcript.Trim(), speakReply));
+            return;
+        }
+
         await _dispatcher.InvokeAsync(() => _viewModel.ResponseText = result.SpokenText.Trim());
         var directives = StructuredPointingTurnParser.ToDirectives(result.PointIntents, screens);
         var drawingDirectives = gamerModeEnabled

@@ -21,6 +21,14 @@ public static class DesignData
         ResponseText = "that's a missing .NET 8 runtime. the tests target net8 but only 9 and 10 are installed, so either install the 8 runtime or set DOTNET_ROLL_FORWARD to Major before running them.",
     };
 
+    /// <summary>The card after a reply, with the rate row's comment box open (a thumbs-down picked).</summary>
+    public static CompanionViewModel PromptReviewOpen() => new()
+    {
+        LlmModelDisplay = "card-review-open",
+        LastPromptText = "explore my blender scene and fix the uv seams on the pants",
+        ResponseText = "the seams run down the outside of each leg, which is why the islands lean. mark a seam on the inner leg instead, then unwrap again. ask me to do it and i can make that change inside blender for you.",
+    };
+
     public static CompanionViewModel PromptLongReply() => new()
     {
         LlmModelDisplay = "Claude Opus (subscription)",
@@ -73,6 +81,43 @@ public static class DesignData
         LastError = "Claude Code exited before finishing the answer. Check that `claude` is installed and signed in (run `claude` then /login).",
     };
 
+    /// <summary>
+    /// The right-click report menu as it opens over a reply (a read-only field, so Copy and
+    /// Select all come first). WpfSnapshot: --type ReportMenuPreview.
+    /// </summary>
+    public sealed class ReportMenuPreview : System.Windows.Controls.UserControl
+    {
+        public ReportMenuPreview()
+        {
+            var field = new System.Windows.Controls.TextBox { IsReadOnly = true, Text = "reply" };
+            var service = new ReportService(new IssueReportStore(System.IO.Path.GetTempPath()),
+                () => Array.Empty<KeyValuePair<string, string>>(), () => Array.Empty<SessionTurn>(), (_, _) => { });
+            var menu = service.BuildMenu(new System.Windows.Window(), field);
+            // A context menu can't be placed in a tree: lay it out alone and show a picture of it.
+            menu.ApplyTemplate();
+            menu.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            menu.Arrange(new System.Windows.Rect(menu.DesiredSize));
+            menu.UpdateLayout();
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Ceiling(menu.DesiredSize.Width), (int)Math.Ceiling(menu.DesiredSize.Height), 96, 96,
+                System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(menu);
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x5A, 0x60, 0x6B));
+            Content = new System.Windows.Controls.Border
+            {
+                Padding = new System.Windows.Thickness(24),
+                Child = new System.Windows.Controls.Image { Source = bitmap, Stretch = System.Windows.Media.Stretch.None,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Left, VerticalAlignment = System.Windows.VerticalAlignment.Top },
+            };
+        }
+    }
+
+    /// <summary>The guide card after the guide ended (see GuideCardWindow's design constructor).</summary>
+    public static string GuideFinished() => "guide-finished";
+
+    /// <summary>The guide card while the app is mapped once, before the first step.</summary>
+    public static string GuidePreparing() => "guide-preparing";
+
     // ===== Panel (the island grown to full size) =====
 
     public static CompanionViewModel PanelChat() => new() { LlmModelDisplay = "panel" };
@@ -84,6 +129,19 @@ public static class DesignData
     /// A throwaway store with sessions across the day groups (the long title tests
     /// trimming); the newest is current. <paramref name="empty"/> = a new chat.
     /// </summary>
+    /// <summary>Three accounts: the default sign-in resting after its limit, a second one in use, a third waiting.</summary>
+    internal static ClaudeAccountStore SampleAccounts()
+    {
+        var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "clicky-design-accounts", Guid.NewGuid().ToString("N"));
+        var now = DateTimeOffset.Now;
+        var store = new ClaudeAccountStore(root, () => now);
+        store.Describe(ClaudeAccount.DefaultId, "me@example.com", "max");
+        store.Add("work@example.com", System.IO.Path.Combine(store.AccountsDirectory, "a1b2c3d4"), "pro");
+        store.Add("side-project@example.com", System.IO.Path.Combine(store.AccountsDirectory, "e5f6a7b8"), "pro");
+        store.MarkLimited("You've hit your 5-hour limit · resets 10:30pm (Europe/Budapest)");
+        return store;
+    }
+
     internal static SessionStore SampleSessions(bool empty = false)
     {
         var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "clicky-design-sessions", Guid.NewGuid().ToString("N"));
@@ -106,8 +164,20 @@ public static class DesignData
         Session(TimeSpan.FromHours(3), Ask("why does my build fail with the type or namespace name could not be found even though the project is referenced in the solution", "The reference is in the solution but not in this project. Right-click Dependencies, Add Project Reference, tick the project, rebuild."));
         Session(TimeSpan.FromMinutes(20),
             Ask("why does my build say the type or namespace could not be found?", "That error means the compiler can't see the project that defines the type. Add a project reference, then rebuild."),
-            new SessionTurn(clock, SessionTurnMode.Do, "add the reference for me", "Added a reference from Clicky.App to Clicky.Overlay and rebuilt: 0 errors."),
-            Ask("and where do I see the references?", "In Solution Explorer: expand the project, then Dependencies, then Projects. The one you just added is there."));
+            new SessionTurn(clock, SessionTurnMode.Do, "add the reference for me", "Added a reference from Clicky.App to Clicky.Overlay and rebuilt: 0 errors.", Rating: TurnRating.Good),
+            Ask("and where do I see the references?", "In Solution Explorer: expand the project, then Dependencies, then Projects. The one you just added is there."),
+            // A guide that stopped partway: its plan shows which steps were done and where it ended.
+            new SessionTurn(clock, SessionTurnMode.Guide, "show me how to set the startup project", "Guide stopped.",
+                Details: new TurnDetails(App: "Visual Studio",
+                    Steps: new[] { "Right-click the Clicky.App project in Solution Explorer", "Choose Set as Startup Project (not finished)" },
+                    Outcome: "not finished, 1 repeated checks",
+                    Plan: new[]
+                    {
+                        "Right-click the Clicky.App project in Solution Explorer",
+                        "Choose Set as Startup Project",
+                        "Press F5 to run it",
+                    },
+                    Goal: "Set Clicky.App as the startup project and run it")));
 
         if (empty) store.StartNew();
         return store;

@@ -33,6 +33,8 @@ public partial class App : Application
     private WhisperLocalTranscriber? _whisper;
     private ClickyCommandChannel? _commandChannel;
     private AgentWorkspace? _agentWorkspace;
+    private AppMapper? _appMapper;
+    private ClaudeAccountStore? _claudeAccounts;
     private AgentTaskManager? _agentTasks;
     private ClickyCommand? _startupCommand;
     private SettingsStore? _settingsStore;
@@ -90,6 +92,11 @@ public partial class App : Application
 
         // The island is the app's one surface (pill, card, panel); it lives as long as the app.
         CreateIsland();
+
+        // Right-click any Clicky window to file a report for AI development tools.
+        new ReportService(new IssueReportStore(), ReportAppState, ReportRecentTurns,
+            (title, path) => _trayIconManager?.ShowNotification("Report saved and copied",
+                title + "\n" + System.IO.Path.GetFileName(path), isError: false)).Install();
 
         // First run: the panel opens on Settings as a welcome. Saving finishes setup and
         // starts the rest of the app; closing it quits, so the app is never half set up.
@@ -152,6 +159,8 @@ public partial class App : Application
             action => Dispatcher.InvokeAsync(action),
             () => _settingsStore!.AgentModel);
         _agentTasks.TaskFinished += OnAgentTaskFinished;
+        // The first guide in an app maps it once (read-only agent) into knowledge\apps.
+        _appMapper = new AppMapper(new AgentTaskRunner(), _agentWorkspace, () => _settingsStore!.AgentModel);
         _trayIconManager.TaskResultsRequested += (_, _) =>
         {
             Directory.CreateDirectory(_agentWorkspace.ResultsDirectory);
@@ -280,8 +289,8 @@ public partial class App : Application
             speechOutputAvailable: ttsClient is not NullSpeechSynthesizer);
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
         _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
-        _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task, activate: false));
-        _companionManager.GuideRequested += goal => Dispatcher.InvokeAsync(() => StartGuide(goal, speak: _companionManager?.SpeechOutputAvailable == true));
+        _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task.Goal, activate: false));
+        _companionManager.GuideRequested += guide => Dispatcher.InvokeAsync(() => StartGuide(guide.Goal, guide.Speak, guide.Prompt));
         _companionManager.MarkupRequested += (_, _) => StartMarkup(fromPromptBox: false);
         _companionManager.Start();
 
@@ -294,21 +303,45 @@ public partial class App : Application
         RestoreConversation();
     }
 
+    /// <summary>
+    /// Several Claude sign-ins: every claude process uses the first account that isn't
+    /// resting after a usage limit; hitting a limit moves to the next and retries the request.
+    /// </summary>
+    private void SetUpClaudeAccounts()
+    {
+        _claudeAccounts = new ClaudeAccountStore();
+        ClaudeCodeAccounts.ConfigDirectory = _claudeAccounts.CurrentConfigDirectory;
+        ClaudeCodeAccounts.SwitchAfterLimit = _claudeAccounts.MarkLimited;
+        _claudeAccounts.Switched += (from, to) => Dispatcher.InvokeAsync(() =>
+            _trayIconManager?.ShowNotification("Switched Claude account",
+                $"{from.Email ?? "Your first account"} reached its usage limit, so Clicky now uses {to.Email ?? "your next account"}."));
+    }
+
     /// <summary>Creates the island once, with its sessions; it is never rebuilt.</summary>
     private void CreateIsland()
     {
+        SetUpClaudeAccounts();
         _sessions = new SessionStore();
-        _sessionRecorder = new SessionRecorder(_companionViewModel!, _sessions);
+        _sessionRecorder = new SessionRecorder(_companionViewModel!, _sessions, ClickyWindows.WorkingApp, CurrentTaskDetails);
         _sessions.CurrentSwitched += (_, _) => OnCurrentSessionSwitched();
+        // Guides and tasks finish after their turn is recorded: Claude's memory picks
+        // up how they ended, so "continue this guide" or "do the rest" makes sense.
+        _sessions.Changed += (_, _) =>
+        {
+            if (_companionViewModel?.VoiceState == VoiceState.Idle) RestoreConversation();
+        };
 
         _promptBox = new IslandWindow(_companionViewModel!, speechAvailable: HasSpeechOutput(_secretsStore!))
         {
             Sessions = _sessions,
+            ClaudeAccounts = _claudeAccounts,
+            ClaudeAccountSignIn = new ClaudeAccountSignIn(_claudeAccounts!),
             SettingsFactory = () => new SettingsViewModel(_secretsStore!, _settingsStore!),
         };
         _promptBox.PromptSubmitted += (text, speak) =>
             _companionManager?.SubmitTypedPrompt(text, speak, _markup is { IsDrawing: false } m && !m.Summary.IsEmpty ? m.Summary : null);
         _promptBox.GuideSubmitted += (goal, speak) => StartGuide(goal, speak);
+        _promptBox.ReplayGuideRequested += turn => ReplayGuide(turn);
         _promptBox.DrawRequested += () => StartMarkup(fromPromptBox: true);
         _promptBox.MarksDiscarded += () => _markup?.Clear();
         _promptBox.TaskSubmitted += text => _agentTasks?.Start(text);
@@ -329,8 +362,8 @@ public partial class App : Application
     {
         var turns = _sessions?.Current?.Turns ?? new List<SessionTurn>();
         _companionManager?.ReplaceConversation(turns
-            .Where(t => t.Mode == SessionTurnMode.Ask && t.Reply is not null)
-            .Select(t => new Message(t.Prompt, t.Reply!)));
+            .Select(t => SessionMemory.ToMessage(t))
+            .OfType<Message>());
     }
 
     /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
@@ -421,19 +454,105 @@ public partial class App : Application
 
     private GuideController? _guide;
 
-    /// <summary>Starts a step-by-step guide; a running one is stopped first.</summary>
-    private void StartGuide(string goal, bool speak)
+    /// <summary>Clicky's state outside any one window, for right-click reports.</summary>
+    private IEnumerable<KeyValuePair<string, string>> ReportAppState()
     {
+        var vm = _companionViewModel;
+        if (vm is null) yield break;
+        yield return new("Voice state", vm.VoiceState.ToString());
+        yield return new("Model", vm.LlmModelDisplay ?? "?");
+        if (vm.LastPromptText is { Length: > 0 } prompt) yield return new("Last prompt", prompt);
+        if (vm.ResponseText is { Length: > 0 } reply) yield return new("Reply shown", reply.Length > 600 ? reply[..599] + "…" : reply);
+        if (vm.LastError is { Length: > 0 } error) yield return new("Error shown", error);
+        if (vm.IsAgentRunning) yield return new("Task running", vm.AgentProgressText ?? "yes");
+        if (_guide is { IsRunning: true }) yield return new("Guide", "running");
+    }
+
+    /// <summary>The current session's last turns, for right-click reports.</summary>
+    private IReadOnlyList<SessionTurn> ReportRecentTurns() =>
+        _sessions?.Current?.Turns.TakeLast(4).ToList() ?? new List<SessionTurn>();
+
+    /// <summary>The steps and outcome of the task that just ended, for its session turn.</summary>
+    private TurnDetails? CurrentTaskDetails() =>
+        _agentTasks?.Current is { } task
+            ? new TurnDetails(Steps: task.Steps.ToList(), Outcome: task.Status.ToString(),
+                Seconds: System.Math.Round(task.Duration.TotalSeconds, 1))
+            : null;
+
+    /// <summary>Runs a guide from the session page again, from its recorded plan.</summary>
+    private void ReplayGuide(TurnRef at)
+    {
+        if (_sessions?.Get(at) is not { Mode: SessionTurnMode.Guide } turn) return;
+        var goal = turn.Details?.Goal ?? turn.Prompt;
+        StartGuide(goal, _companionManager?.SpeechOutputAvailable == true && _promptBox?.SpeakReplies == true,
+            prompt: "Replay: " + turn.Prompt, plan: turn.Details?.Plan);
+    }
+
+    /// <summary>
+    /// Starts a step-by-step guide; a running one is stopped first (so its turn
+    /// records how far it got). <paramref name="prompt"/> is what the user said, when
+    /// the chat handed the turn over; <paramref name="plan"/> replays an earlier plan.
+    /// </summary>
+    private void StartGuide(string goal, bool speak, string? prompt = null, IReadOnlyList<string>? plan = null)
+    {
+        _guide?.Stop();
         _guide?.Dispose();
-        try { _sessions?.Record(new SessionTurn(System.DateTimeOffset.Now, SessionTurnMode.Guide, goal, null)); }
+        var window = ClickyWindows.WorkingWindow();
+        var app = ClickyWindows.WorkingApp();
+        var started = System.DateTimeOffset.Now;
+        TurnRef? turn = null;
+        try
+        {
+            _sessions?.Record(new SessionTurn(started, SessionTurnMode.Guide, prompt ?? goal, null,
+                Details: new TurnDetails(App: app, Plan: plan, Goal: goal)));
+            turn = _sessions?.LastRecorded;
+        }
         catch (System.IO.IOException) { /* history must never block a guide */ }
         _promptBox?.HideForMarkup();
         _markup?.Clear();
         _promptBox?.SetMarks(null);
 
         var voice = speak && _companionManager?.SpeechOutputAvailable == true ? BuildTtsClient() : new NullSpeechSynthesizer();
-        var guide = new GuideController(goal, BuildLlmClient(), voice, _overlayManager, Dispatcher);
+        var guide = new GuideController(goal, BuildLlmClient(), BuildFastLlmClient(GuideProtocol.CheckerPrompt),
+            voice, _overlayManager, Dispatcher, plan,
+            learnApp: window is null || _appMapper is null ? null
+                : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct));
         guide.Closed += () => { if (_guide == guide) _guide = null; };
+        // The plan shows on the session page as soon as it is written (and when revised).
+        guide.PlanChanged += steps => Dispatcher.InvokeAsync(() =>
+        {
+            if (turn is null || _sessions is null) return;
+            try { _sessions.Update(turn, t => t with { Details = (t.Details ?? new TurnDetails()) with { Plan = steps } }); }
+            catch (System.IO.IOException) { }
+        });
+        // When it ends, the turn gets what happened: the steps, how it ended, and
+        // the guide card offers the same rate row as the island.
+        guide.Ended += outcome => Dispatcher.InvokeAsync(() =>
+        {
+            if (turn is null || _sessions is null) return;
+            try
+            {
+                _sessions.Update(turn, t => t with
+                {
+                    Reply = outcome.Message,
+                    Details = new TurnDetails(app, outcome.Steps,
+                        (outcome.Success ? "done" : "not finished") + $", {outcome.Retries} repeated checks",
+                        System.Math.Round((System.DateTimeOffset.Now - started).TotalSeconds, 1),
+                        outcome.Plan, goal),
+                });
+            }
+            catch (System.IO.IOException) { }
+        });
+        guide.Reviewed += (rating, feedback) =>
+        {
+            if (turn is null) return;
+            try
+            {
+                _sessions?.Review(turn, rating, feedback);
+                DebugLog.Write($"[REVIEW] session={turn.SessionId} turn={turn.Index} rating={rating} feedbackChars={feedback?.Length ?? 0}");
+            }
+            catch (System.IO.IOException ex) { DebugLog.Write("[REVIEW] could not save", ex); }
+        };
         _guide = guide;
         guide.Start();
     }
@@ -488,6 +607,21 @@ public partial class App : Application
                 DebugLog.Write("[POINT] capture-prep: hid visible Clicky companion panel before screenshot");
             }
         });
+    }
+
+    /// <summary>
+    /// The quick model of the same provider (Haiku for Claude), for frequent small
+    /// calls such as a guide's step checks. Started warm with its system prompt.
+    /// </summary>
+    private ILlmClient BuildFastLlmClient(string systemPrompt)
+    {
+        NormalizeProviderSettings();
+        var model = LlmProviderCatalog.FastModel(_settingsStore!.LlmProvider);
+        return _settingsStore.LlmProvider switch
+        {
+            LlmProviderCatalog.Codex => new CodexAppServerClient(model: model),
+            _ => new ClaudeCodeClient(model: model, warmUpSystemPrompt: systemPrompt),
+        };
     }
 
     private ILlmClient BuildLlmClient()

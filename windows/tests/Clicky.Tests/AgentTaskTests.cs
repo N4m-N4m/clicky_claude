@@ -189,6 +189,60 @@ public class AgentTaskTests : IDisposable
     }
 
     [Fact]
+    public void Workspace_AddsClaudeDesktopMcpServers_SkippingOnesClaudeCodeAlreadyLoads()
+    {
+        var appData = Path.Combine(_root, "appdata");
+        var profile = Path.Combine(_root, "profile");
+        Directory.CreateDirectory(Path.Combine(appData, "Claude"));
+        Directory.CreateDirectory(profile);
+        File.WriteAllText(Path.Combine(appData, "Claude", "claude_desktop_config.json"), """
+            {"mcpServers": {
+              "figma": {"command": "npx", "args": ["figma-mcp"], "env": {"X": "1"}},
+              "blender": {"command": "uvx", "args": ["blender-mcp"]},
+              "off": {"command": "x", "disabled": true},
+              "broken": "nope"
+            }}
+            """);
+        File.WriteAllText(Path.Combine(profile, ".claude.json"), """{"mcpServers": {"blender": {"command": "uvx"}}, "oauthAccount": {}}""");
+        var env = new Dictionary<string, string> { ["APPDATA"] = appData, ["USERPROFILE"] = profile };
+        var workspace = new AgentWorkspace(Path.Combine(_root, "agent"), n => env.GetValueOrDefault(n), _root);
+
+        var config = workspace.Prepare();
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(config!));
+        var servers = doc.RootElement.GetProperty("mcpServers");
+        Assert.Equal(new[] { "figma" }, servers.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("figma-mcp", servers.GetProperty("figma").GetProperty("args")[0].GetString());
+        Assert.Equal(new[] { "blender", "figma" }, workspace.McpServerNames);
+        Assert.Contains("blender, figma", workspace.SystemPromptAddition());
+        Assert.Null(workspace.McpScriptPath); // so no Clicky permission prompt tool either
+    }
+
+    [Fact]
+    public void BuildArguments_AppendsClickyGuidance_AndAllowsBackgroundAppTools()
+    {
+        var args = AgentTaskRunner.BuildArguments(new AgentTaskLaunch(
+            "rename the layer", "C:\\a", "opus", null, null,
+            AgentTaskRunner.DefaultAllowedTools, null, "use inspect first")).ToList();
+
+        Assert.Equal("use inspect first", args[args.IndexOf("--append-system-prompt") + 1]);
+        var allowed = args[args.IndexOf("--allowedTools") + 1].Split(',');
+        Assert.Contains("mcp__clicky__inspect", allowed);
+        Assert.Contains("mcp__clicky__control", allowed);
+    }
+
+    [Theory]
+    [InlineData("mcp__clicky__windows", "{}", "Checking which apps are open")]
+    [InlineData("mcp__clicky__inspect", """{"window":"notepad"}""", "Reading notepad")]
+    [InlineData("mcp__clicky__control", """{"action":"invoke"}""", "Asking to invoke a control")]
+    [InlineData("mcp__clicky__control", """{"action":"read"}""", "Reading a control")]
+    public void DescribeTool_NamesAppSteps(string name, string input, string expected)
+    {
+        using var doc = JsonDocument.Parse(input);
+        Assert.Equal(expected, AgentTaskRunner.DescribeTool(name, doc.RootElement));
+    }
+
+    [Fact]
     public void Workspace_ParsesAgentPrefix_OnlyForKnownAgents()
     {
         var workspace = new AgentWorkspace(_root, _ => null, _root);
@@ -217,5 +271,65 @@ public class AgentTaskTests : IDisposable
     {
         for (var i = 0; i < 100 && !condition(); i++) await Task.Delay(20);
         Assert.True(condition());
+    }
+
+    // ---- mapping an app once ----
+
+    private static string Result(string text, bool error = false) =>
+        System.Text.Json.JsonSerializer.Serialize(new { type = "result", subtype = error ? "error" : "success", is_error = error, result = text, num_turns = 2, duration_ms = 9000 });
+
+    [Fact]
+    public async Task AppMapper_MapsAnAppOnce_ReadOnly_AndSavesItsNotes()
+    {
+        AgentTaskLaunch? launched = null;
+        var runs = 0;
+        var runner = new AgentTaskRunner(l =>
+        {
+            launched = l;
+            runs++;
+            return new ScriptedProcess(new[]
+            {
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__clicky__inspect","input":{}}]}}""",
+                Result("Here are the notes.\n# InDesign\n- scripting: ExtendScript through COM (InDesign.Application)"),
+            });
+        });
+        var profiles = new AppProfiles(Path.Combine(_root, "knowledge", "apps"));
+        var mapper = new AppMapper(runner, new AgentWorkspace(_root, _ => null, searchFrom: _root), () => "sonnet", profiles);
+        var statuses = new List<string>();
+
+        var notes = await mapper.NotesForAsync("InDesign", "Poster1.indd @ 50%", statuses.Add, CancellationToken.None);
+
+        Assert.StartsWith("# InDesign", notes); // the preamble before the notes is dropped
+        Assert.Equal(notes!.Trim(), profiles.Read("InDesign")!.Trim());
+        Assert.Contains("Getting to know InDesign first: once per app, before its first guide", statuses);
+        Assert.Contains("Getting to know InDesign first: Reading an app", statuses);
+        Assert.DoesNotContain("mcp__clicky__act", launched!.AllowedTools);
+        Assert.DoesNotContain("mcp__clicky__control", launched.AllowedTools);
+        Assert.Contains("never click, type or change anything", launched.Prompt);
+
+        // Known now: no second agent run.
+        Assert.Equal(notes, await mapper.NotesForAsync("InDesign", "other", _ => { }, CancellationToken.None));
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public async Task AppMapper_FailureLeavesNoNotes_AndIsNotRetriedInTheSameRun()
+    {
+        var runs = 0;
+        var runner = new AgentTaskRunner(_ => { runs++; return new ScriptedProcess(new[] { Result("You've hit your 5-hour limit", error: true) }); });
+        var profiles = new AppProfiles(Path.Combine(_root, "knowledge", "apps"));
+        var mapper = new AppMapper(runner, new AgentWorkspace(_root, _ => null, searchFrom: _root), () => "sonnet", profiles);
+
+        Assert.Null(await mapper.NotesForAsync("InDesign", "x", _ => { }, CancellationToken.None));
+        Assert.Null(await mapper.NotesForAsync("InDesign", "x", _ => { }, CancellationToken.None));
+        Assert.Equal(1, runs);
+        Assert.Null(profiles.Read("InDesign"));
+    }
+
+    [Fact]
+    public void AgentsAreToldWhereAppNotesLive()
+    {
+        var workspace = new AgentWorkspace(_root, _ => null, searchFrom: _root);
+        Assert.Contains(new AppProfiles().Root, workspace.SystemPromptAddition());
     }
 }

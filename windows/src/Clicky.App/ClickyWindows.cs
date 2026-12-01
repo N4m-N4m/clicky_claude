@@ -18,6 +18,13 @@ internal static class ClickyWindows
         SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
     }
 
+    /// <summary>Undoes <see cref="NeverActivate"/> (keeps it a tool window): for a card that now needs typing.</summary>
+    public static void AllowActivate(Window window)
+    {
+        var hwnd = Handle(window);
+        SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) & ~WS_EX_NOACTIVATE);
+    }
+
     /// <summary>Keeps a floating window out of Alt+Tab and the taskbar while it can still take focus.</summary>
     public static void ToolWindow(Window window)
     {
@@ -60,6 +67,18 @@ internal static class ClickyWindows
     }
 
     /// <summary>
+    /// Mouse input passes through (or not), leaving the window's other styles alone:
+    /// for a card that must stay non-activating while parts of it become clickable.
+    /// </summary>
+    public static void SetPassThrough(Window window, bool passThrough)
+    {
+        var hwnd = Handle(window);
+        var style = GetWindowLong(hwnd, GWL_EXSTYLE);
+        var updated = passThrough ? style | WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT;
+        if (updated != style) SetWindowLong(hwnd, GWL_EXSTYLE, updated);
+    }
+
+    /// <summary>
     /// Takes keyboard focus even when opened from a global key (which Windows
     /// does not count as input to Clicky) by briefly sharing the foreground
     /// window's input state.
@@ -96,6 +115,15 @@ internal static class ClickyWindows
         return new Rect(w.Left / scale, w.Top / scale, (w.Right - w.Left) / scale, (w.Bottom - w.Top) / scale);
     }
 
+    /// <summary>The cursor in the DIPs of its monitor (the same space as <see cref="CursorWorkArea"/>).</summary>
+    public static Point CursorPositionDip()
+    {
+        GetCursorPos(out var cursor);
+        var monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        var scale = GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 && dpi > 0 ? dpi / 96.0 : 1.0;
+        return new Point(cursor.X / scale, cursor.Y / scale);
+    }
+
     /// <summary>The physical cursor position.</summary>
     public static System.Drawing.Point CursorPosition()
     {
@@ -111,6 +139,42 @@ internal static class ClickyWindows
         GetWindowThreadProcessIdWithPid(hwnd, out var pid);
         return pid == (uint)Environment.ProcessId;
     }
+
+    /// <summary>
+    /// "blender — scene.blend — Blender 5.3": the app the user was working in, i.e. the
+    /// topmost normal window that isn't Clicky's (the island is in front while typing).
+    /// </summary>
+    public static string? WorkingApp() =>
+        WorkingWindow() is { } w ? $"{w.Process} — {(w.Title.Length > 120 ? w.Title[..119] + "…" : w.Title)}" : null;
+
+    /// <summary>The app window the user works in: the topmost visible, titled, unowned window that isn't Clicky's.</summary>
+    public static AppWindow? WorkingWindow()
+    {
+        var self = (uint)Environment.ProcessId;
+        AppWindow? found = null;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != IntPtr.Zero ||
+                (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
+            GetWindowThreadProcessIdWithPid(hwnd, out var pid);
+            if (pid == self) return true;
+            var title = new System.Text.StringBuilder(256);
+            if (GetWindowText(hwnd, title, title.Capacity) == 0) return true;
+            string process;
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); process = p.ProcessName; }
+            catch { process = "?"; }
+            found = new AppWindow(hwnd, (int)pid, process, title.ToString().Trim());
+            return false; // EnumWindows goes top to bottom: the first match is the one in front
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    private const uint GW_OWNER = 4;
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
 
     private static IntPtr Handle(Window window) => new WindowInteropHelper(window).EnsureHandle();
 
@@ -149,3 +213,6 @@ internal static class ClickyWindows
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 }
+
+/// <summary>An app's main window: its handle, process id and name ("InDesign"), and title.</summary>
+internal sealed record AppWindow(IntPtr Handle, int ProcessId, string Process, string Title);

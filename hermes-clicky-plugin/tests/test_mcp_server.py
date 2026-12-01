@@ -44,6 +44,23 @@ class FakeBridge:
             return {"ok": True, "physical": {"x": 2500, "y": 300, "displayId": "d2"}}
         if method == "clicky.executeAction":
             return {"ok": True, "status": "executed"}
+        if method == "clicky.listWindows":
+            return {"ok": True, "windows": [
+                {"handle": "0x1A2B", "process": "notepad", "title": "notes.txt - Notepad", "foreground": True},
+            ]}
+        if method == "clicky.inspectWindow":
+            return {"ok": True, "window": {"handle": "0x1A2B", "process": "notepad", "title": "notes.txt - Notepad"},
+                    "elements": [
+                        {"path": "", "depth": 0, "controlType": "Window", "name": "notes.txt - Notepad", "actions": []},
+                        {"path": "0.1", "depth": 2, "controlType": "Button", "name": "Save", "actions": ["invoke"]},
+                        {"path": "0.2", "depth": 2, "controlType": "Button", "name": "Delete file", "actions": ["invoke"]},
+                        {"path": "0.3", "depth": 2, "controlType": "Edit", "name": "Text editor",
+                         "value": "hello", "actions": ["setValue", "read"]},
+                    ], "truncated": False}
+        if method == "clicky.uiaAction":
+            return {"ok": True, "status": "executed", "action": params["action"],
+                    "element": {"path": "0.3", "depth": 2, "controlType": "Edit", "name": "Text editor"},
+                    "text": "hello world" if params["action"] == "read" else None}
         raise AssertionError(method)
 
     def methods(self):
@@ -143,6 +160,64 @@ class ClickyMcpTests(unittest.TestCase):
         denied = json.loads(mcp_server.ClickyMcp(FakeBridge(), user).approve("Write", {"file_path": "C:/x.txt"}))
         self.assertEqual(denied["behavior"], "deny")
         self.assertEqual(user.asked[0][0], "Write C:/x.txt")
+
+    def test_windows_lists_handles_apps_and_titles(self):
+        text = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True)).windows()
+        self.assertIn("0x1A2B  notepad  “notes.txt - Notepad”  (in front)", text)
+
+    def test_inspect_outlines_controls_with_element_ids(self):
+        bridge = FakeBridge()
+        text = mcp_server.ClickyMcp(bridge, FakeUser(True)).inspect("notepad", query="save")
+        self.assertIn("[0x1A2B:0.1] Button “Save” {invoke}", text)
+        self.assertIn("value=“hello”", text)
+        self.assertEqual(bridge.calls[0][1]["query"], "save")
+
+    def test_control_asks_then_acts_with_the_inspected_name_and_type(self):
+        bridge = FakeBridge()
+        user = FakeUser(True)
+        core = mcp_server.ClickyMcp(bridge, user)
+        core.inspect("notepad")
+        result = core.control("0x1A2B:0.1", "invoke", reason="save the notes")
+        self.assertTrue(result.startswith("done: invoke"), result)
+        self.assertEqual(user.asked[0][0], "Press Button “Save”")
+        params = bridge.calls[-1][1]
+        self.assertEqual((params["expectName"], params["expectControlType"]), ("Save", "Button"))
+
+    def test_control_denied_never_reaches_the_app(self):
+        bridge = FakeBridge()
+        core = mcp_server.ClickyMcp(bridge, FakeUser(False))
+        core.inspect("notepad")
+        result = core.control("0x1A2B:0.3", "setValue", value="hi", reason="write")
+        self.assertIn("not executed", result)
+        self.assertNotIn("clicky.uiaAction", bridge.methods())
+
+    def test_control_blocks_destructive_targets_without_asking(self):
+        bridge = FakeBridge()
+        user = FakeUser(True)
+        core = mcp_server.ClickyMcp(bridge, user)
+        core.inspect("notepad")
+        result = core.control("0x1A2B:0.2", "invoke", reason="tidy up")
+        self.assertIn("blocked", result)
+        self.assertEqual(user.asked, [])
+        self.assertNotIn("clicky.uiaAction", bridge.methods())
+
+    def test_control_read_needs_no_permission(self):
+        bridge = FakeBridge()
+        user = FakeUser(False)
+        result = mcp_server.ClickyMcp(bridge, user).control("0x1A2B:0.3", "read")
+        self.assertIn("hello world", result)
+        self.assertEqual(user.asked, [])
+
+    def test_control_observe_tier_blocks(self):
+        with mock.patch.dict(os.environ, {"CLICKY_PERMISSION_TIER": "observe"}):
+            bridge = FakeBridge()
+            result = mcp_server.ClickyMcp(bridge, FakeUser(True)).control("0x1A2B:0.1", "invoke")
+        self.assertIn("blocked", result)
+        self.assertNotIn("clicky.uiaAction", bridge.methods())
+
+    def test_control_rejects_unknown_actions(self):
+        result = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True)).control("0x1A2B:0.1", "drag")
+        self.assertIn("unsupported action", result)
 
     def test_ask_user_denies_when_clicky_is_not_running(self):
         allowed, message = mcp_server.ask_user_via_clicky("x", "y", pipe=r"\\.\pipe\clicky-test-nobody-home")

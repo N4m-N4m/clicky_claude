@@ -7,6 +7,9 @@ Tools:
   look      screenshot(s) of the user's screen, as images Claude can see
   point     fly Clicky's blue cursor to a spot on a screenshot
   act       click, type, press keys, open apps/URLs, focus windows
+  windows   list the open app windows
+  inspect   read an app window's controls through UI Automation (background)
+  control   press / fill / toggle / select a control without the mouse or keyboard
   approve   permission-prompt tool for Claude Code (--permission-prompt-tool)
 
 Safety is enforced here, not left to the model:
@@ -111,12 +114,60 @@ def describe_action(action_type: str, args: dict[str, Any]) -> str:
     return f"{action_type} {target}".strip()
 
 
+UIA_ACTIONS = ("invoke", "setValue", "toggle", "select", "expand", "collapse", "scrollIntoView", "focus", "read")
+
+# UI Automation actions are gated as the input they stand in for, so the
+# permission tiers and safety keywords apply exactly as they do to act.
+UIA_GATE_ACTION = {
+    "invoke": "click", "toggle": "click", "select": "click", "expand": "click", "collapse": "click",
+    "scrollIntoView": "click", "setValue": "typeText", "focus": "focusWindow",
+}
+
+
+def describe_control(action: str, label: str, value: str = "") -> str:
+    """One plain sentence for the Allow/Deny window."""
+    if action == "setValue":
+        shown = value if len(value) <= 80 else value[:77] + "…"
+        return f"Set {label} to “{shown}”"
+    verbs = {"invoke": "Press", "toggle": "Toggle", "select": "Select", "expand": "Expand",
+             "collapse": "Collapse", "scrollIntoView": "Scroll to", "focus": "Focus"}
+    return f"{verbs.get(action, action)} {label}"
+
+
+def _format_element(element_id: str, e: dict[str, Any]) -> str:
+    indent = "  " * min(int(e.get("depth") or 0), 20)
+    parts = [f"{indent}[{element_id}] {e.get('controlType', '')}"]
+    if e.get("name"):
+        parts.append(f"“{e['name']}”")
+    if e.get("automationId"):
+        parts.append(f"id={e['automationId']}")
+    if e.get("value") not in (None, ""):
+        parts.append(f"value=“{e['value']}”")
+    for key in ("toggle", "expand"):
+        if e.get(key):
+            parts.append(f"{key}={e[key]}")
+    if e.get("selected"):
+        parts.append("selected")
+    if e.get("password"):
+        parts.append("password")
+    if e.get("enabled") is False:
+        parts.append("disabled")
+    if e.get("offscreen"):
+        parts.append("offscreen")
+    if e.get("actions"):
+        parts.append("{" + ",".join(e["actions"]) + "}")
+    return " ".join(parts)
+
+
 class ClickyMcp:
     """The tool logic, independent of the MCP transport so it can be tested."""
 
     def __init__(self, bridge_call: BridgeCall | None = None, ask_user: AskUser | None = None):
         self._bridge = bridge_call or _default_bridge_call
         self._ask_user = ask_user or ask_user_via_clicky
+        # element id -> (name, control type) from the last inspect, so control
+        # refuses to act when the window changed under that id.
+        self._seen: dict[str, tuple[str, str]] = {}
 
     # -- look -------------------------------------------------------------
 
@@ -211,6 +262,86 @@ class ClickyMcp:
             return "action failed: " + json.dumps(result.get("error") or result.get("status"))
         return f"done: {describe_action(action_type, args)}. look again to check the result."
 
+    # -- apps: UI Automation, in the background ----------------------------
+
+    def windows(self) -> str:
+        """The open app windows, one per line: handle, app, title."""
+        result = self._bridge("clicky.listWindows", {})
+        if result.get("ok") is False:
+            return "could not list windows: " + json.dumps(result.get("error") or result.get("status"))
+        lines = []
+        for w in result.get("windows") or []:
+            flags = [f for f, on in (("in front", w.get("foreground")), ("minimized", w.get("minimized"))) if on]
+            suffix = f"  ({', '.join(flags)})" if flags else ""
+            lines.append(f"{w.get('handle')}  {w.get('process')}  “{w.get('title')}”{suffix}")
+        if not lines:
+            return "no app windows are open"
+        lines.append("pass a handle (or app name / title) to inspect.")
+        return "\n".join(lines)
+
+    def inspect(self, window: str, query: str = "", max_depth: int = 12, max_elements: int = 400) -> str:
+        """An app window's controls as an indented outline with element ids for control."""
+        params: dict[str, Any] = {"window": window, "maxDepth": max_depth, "maxElements": max_elements}
+        if query:
+            params["query"] = query
+        result = self._bridge("clicky.inspectWindow", params)
+        if result.get("ok") is False:
+            return "could not inspect: " + json.dumps(result.get("error") or result.get("status"))
+
+        info = result.get("window") or {}
+        handle = info.get("handle", "")
+        lines = [f"window {handle}  {info.get('process', '')}  “{info.get('title', '')}”"]
+        for e in result.get("elements") or []:
+            element_id = f"{handle}:{e.get('path', '')}"
+            self._seen[element_id] = (e.get("name") or "", e.get("controlType") or "")
+            lines.append(_format_element(element_id, e))
+        if result.get("truncated"):
+            lines.append("(more controls not shown: use query to filter, or a larger max_elements)")
+        if len(lines) == 1:
+            lines.append("no matching controls. This app may not expose UI Automation: use look and act instead.")
+        return "\n".join(lines)
+
+    def control(self, element: str, action: str, value: str = "", reason: str = "") -> str:
+        """Drives one control from inspect through UI Automation, without the mouse or keyboard."""
+        if action not in UIA_ACTIONS:
+            return f"unsupported action {action!r}; use one of {', '.join(UIA_ACTIONS)}"
+        name, control_type = self._seen.get(element, ("", ""))
+        params: dict[str, Any] = {"element": element, "action": action}
+        if element in self._seen:
+            params["expectName"] = name
+            params["expectControlType"] = control_type
+        if action == "setValue":
+            params["value"] = value
+
+        if action != "read":
+            label = f"{control_type} “{name}”".strip() if name or control_type else element
+            proposal = {"id": f"clicky-uia-{uuid.uuid4().hex[:12]}", "actionType": UIA_GATE_ACTION[action],
+                        "targetLabel": f"{name} {control_type}".strip(), "inputPreview": value,
+                        "reason": reason}
+            if element in self._seen:
+                # The bridge re-checks name and type before acting, so the
+                # target is exact; unseen ids stay low-confidence (asks first).
+                proposal["confidence"] = 1.0
+            decision, why = _gate(proposal)
+            if decision == "block":
+                return f"blocked, not executed: {why}. ask the user to do this step themselves."
+            if decision == "requireConfirmation":
+                detail = f"Reason: {reason}" if reason else "No reason given"
+                allowed, message = self._ask_user(describe_control(action, label, value), detail)
+                if not allowed:
+                    return f"not executed: {message}. do not retry the same action unless the user asks."
+
+        result = self._bridge("clicky.uiaAction", params)
+        if result.get("ok") is False:
+            error = result.get("error") or {}
+            return f"{error.get('code') or result.get('status')}: {error.get('message') or json.dumps(error)}"
+        out = f"done: {result.get('action')}"
+        if result.get("element"):
+            out += "\nnow: " + _format_element(element, result["element"])
+        if result.get("text") is not None:
+            out += "\n--- text ---\n" + result["text"]
+        return out
+
     # -- approve (Claude Code permission prompts) --------------------------
 
     def approve(self, tool_name: str, tool_input: dict[str, Any]) -> str:
@@ -274,6 +405,32 @@ def build_server(core: ClickyMcp | None = None):
         (passwords, payments, purchases, deleting) are always blocked."""
         return core.act(action_type, target=target, text=text, keys=keys, url=url, x=x, y=y,
                         screen=screen, reason=reason)
+
+    @server.tool()
+    def windows() -> str:
+        """List the open app windows (handle, app, title). Use with inspect to work
+        inside an app without screenshots."""
+        return core.windows()
+
+    @server.tool()
+    def inspect(window: str, query: str = "", max_depth: int = 12, max_elements: int = 400) -> str:
+        """Read an open app's controls through Windows UI Automation: an indented outline of
+        buttons, fields, menus, lists and text with their values, states and the actions each
+        supports, plus an element id for control. window = a handle from windows, an app name
+        (e.g. "notepad") or part of the title. query filters by name/id/type/value. Works on
+        background and covered windows. Apps that draw their own UI (games, Blender, some
+        Electron apps) expose little: use look and act for those."""
+        return core.inspect(window, query, max_depth, max_elements)
+
+    @server.tool()
+    def control(element: str, action: str, value: str = "", reason: str = "") -> str:
+        """Drive one control from inspect in the background, without moving the mouse or
+        typing. action: invoke (press a button/menu item/link), setValue (fill a text field
+        or slider with value), toggle, select, expand, collapse, scrollIntoView, focus, or
+        read (the control's full text, no permission needed). Always give a short reason.
+        Actions follow the same Allow/Deny and safety rules as act; password fields are
+        never filled. Inspect again after acting to see the new state."""
+        return core.control(element, action, value, reason)
 
     @server.tool()
     def approve(tool_name: str, input: dict, tool_use_id: str = "") -> str:

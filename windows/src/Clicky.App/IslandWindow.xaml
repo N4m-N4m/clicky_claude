@@ -272,7 +272,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="Placeholder"
-                                       Text="Ask about your screen…"
+                                       Text="{x:Static local:IslandWindow.DefaultPlaceholder}"
                                        TextTrimming="CharacterEllipsis"
                                        FontSize="15"
                                        Foreground="{StaticResource TextTertiary}"
@@ -336,38 +336,15 @@
                         </Grid>
                     </StackPanel>
 
-                    <!-- ===== Footer: how the next send is handled, and what's happening ===== -->
+                    <!-- ===== Footer: whether replies are spoken, and what's happening ===== -->
                     <StackPanel x:Name="ComposerFooter" DockPanel.Dock="Bottom">
                         <Border Height="1" Background="{StaticResource Divider}" Margin="20,0" />
                         <Grid Margin="20,10,20,12">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                <Border Style="{StaticResource SegmentTrack}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <RadioButton x:Name="AskMode"
-                                                     AutomationProperties.AutomationId="AskMode"
-                                                     GroupName="Mode" Style="{StaticResource Segment}"
-                                                     Content="Ask" IsChecked="True"
-                                                     ToolTip="Ask about what's on your screen"
-                                                     Checked="Mode_Changed" />
-                                        <RadioButton x:Name="GuideMode"
-                                                     AutomationProperties.AutomationId="GuideMode"
-                                                     GroupName="Mode" Style="{StaticResource Segment}"
-                                                     Content="Guide"
-                                                     ToolTip="Learn it step by step: Clicky shows each step and moves on when you do it"
-                                                     Checked="Mode_Changed" />
-                                        <RadioButton x:Name="DoMode"
-                                                     AutomationProperties.AutomationId="DoMode"
-                                                     GroupName="Mode" Style="{StaticResource Segment}"
-                                                     Content="Do"
-                                                     ToolTip="Hand Clicky a task to do for you"
-                                                     Checked="Mode_Changed" />
-                                    </StackPanel>
-                                </Border>
                                 <CheckBox x:Name="SpeakReplyCheck"
                                           AutomationProperties.AutomationId="SpeakReplyCheck"
                                           Style="{StaticResource QuietCheck}"
                                           Content="Speak reply"
-                                          Margin="16,0,0,0"
                                           VerticalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -420,6 +397,9 @@
                                                Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
                                 </Grid>
                             </ScrollViewer>
+                            <!-- Rate this reply, bottom left under it (see TurnReview). -->
+                            <local:TurnReview x:Name="CardReview" Margin="16,-8,20,12" Visibility="Collapsed"
+                                              Submitted="CardReview_Submitted" />
                         </StackPanel>
 
                         <!-- Panel: the whole session -->

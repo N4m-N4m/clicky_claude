@@ -218,6 +218,12 @@ public sealed class CompanionViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// The turn in progress was handed to a guide or an agent task, which records
+    /// itself: the session gets no separate question turn for it.
+    /// </summary>
+    public bool TurnHandedOff { get; set; }
+
     /// <summary>What the user last said or typed.</summary>
     public string? LastPromptText
     {

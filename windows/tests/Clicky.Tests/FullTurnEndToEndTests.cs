@@ -529,6 +529,87 @@ public sealed class FullTurnEndToEndTests
         harness.Shutdown();
     }
 
+    [Theory]
+    [InlineData("guide")]
+    [InlineData("do")]
+    public async Task StructuredTurn_RoutedByTheModel_HandsOffInsteadOfAnswering(string route)
+    {
+        var llm = new FakeLlmClient($$"""
+            {"route":"{{route}}","goal":"Change the logo colour to the title swatch in InDesign","spokenText":"let's do it step by step.","pointIntents":[{"kind":"none","reason":"handoff"}]}
+            """);
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var harness = CreateHarness(vm, llm, tts, useRedesignedPointingProtocol: true);
+        TurnHandOff? guide = null, task = null;
+        harness.Manager.GuideRequested += h => guide = h;
+        harness.Manager.AgentTaskRequested += h => task = h;
+        var store = new SessionStore(Path.Combine(Path.GetTempPath(), "clicky-route-" + Guid.NewGuid().ToString("N")));
+        using var recorder = new SessionRecorder(vm, store);
+
+        harness.Manager.SendTranscriptToClaudeWithScreenshot("continue this guide", speak: false, typed: true);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await harness.Dispatcher.InvokeAsync(() => { });
+
+        var handOff = route == "guide" ? guide : task;
+        Assert.NotNull(handOff);
+        Assert.Null(route == "guide" ? task : guide);
+        Assert.Equal("Change the logo colour to the title swatch in InDesign", handOff!.Goal);
+        Assert.Equal("continue this guide", handOff.Prompt);
+        Assert.Empty(tts.Spoken);
+        Assert.Empty(harness.Manager.ConversationHistory);
+        Assert.True(vm.TurnHandedOff);
+        Assert.Equal(VoiceState.Idle, vm.VoiceState);
+        Assert.Null(store.Current); // the guide or task records the turn, not the chat
+
+        harness.Shutdown();
+    }
+
+    [Fact]
+    public async Task StructuredTurn_RouteWithoutAGoal_IsAnsweredNormally()
+    {
+        var llm = new FakeLlmClient("""
+            {"route":"guide","spokenText":"open the swatches panel.","pointIntents":[{"kind":"none","reason":"not_visible"}]}
+            """);
+        var tts = new RecordingTtsClient();
+        var harness = CreateHarness(new CompanionViewModel(), llm, tts, useRedesignedPointingProtocol: true);
+        var handedOff = false;
+        harness.Manager.GuideRequested += _ => handedOff = true;
+
+        harness.Manager.SendTranscriptToClaudeWithScreenshot("how do i change it");
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(handedOff);
+        Assert.Equal("open the swatches panel.", tts.Spoken.Single());
+
+        harness.Shutdown();
+    }
+
+    [Fact]
+    public async Task StructuredTurn_HowToAnsweredWithAClickThroughList_BecomesAGuide()
+    {
+        // The 19:16 report: "this should've been a guide".
+        var llm = new FakeLlmClient("""
+            {"route":"answer","spokenText":"A swatch can't repaint a png, so trace it into a frame first.\n\n1. Select the logo.\n2. Open Object > Clipping Path > Options.\n3. Convert the clipping path to a frame.","pointIntents":[{"kind":"none","reason":"not_visible"}]}
+            """);
+        var tts = new RecordingTtsClient();
+        var vm = new CompanionViewModel();
+        var harness = CreateHarness(vm, llm, tts, useRedesignedPointingProtocol: true);
+        TurnHandOff? guide = null;
+        harness.Manager.GuideRequested += h => guide = h;
+
+        harness.Manager.SendTranscriptToClaudeWithScreenshot(
+            "how can i change the color of this mome logo within indesign to be one of the colors from the swatch.", speak: false, typed: true);
+        await harness.Manager.CurrentResponseTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        await harness.Dispatcher.InvokeAsync(() => { });
+
+        Assert.NotNull(guide);
+        Assert.StartsWith("how can i change the color of this mome logo", guide!.Goal);
+        Assert.Equal("A swatch can't repaint a png, so trace it into a frame first.", vm.ResponseText);
+        Assert.Empty(tts.Spoken);
+
+        harness.Shutdown();
+    }
+
     private static Harness CreateHarness(
         CompanionViewModel viewModel,
         ILlmClient llm,

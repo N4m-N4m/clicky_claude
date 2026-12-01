@@ -12,7 +12,8 @@ public sealed record AgentTaskLaunch(
     string? AgentName,
     string? McpConfigPath,
     IReadOnlyList<string> AllowedTools,
-    string? PermissionPromptTool);
+    string? PermissionPromptTool,
+    string? AppendSystemPrompt = null);
 
 /// <summary>Something that happened while an agent task ran.</summary>
 public abstract record AgentTaskEvent
@@ -43,6 +44,10 @@ public sealed class AgentTaskRunner
         // act asks the user itself for every action that needs it, so it must
         // not also go through the permission prompt (that would ask twice).
         "mcp__clicky__act",
+        // Reading open apps through UI Automation; control asks for itself like act.
+        "mcp__clicky__windows",
+        "mcp__clicky__inspect",
+        "mcp__clicky__control",
         "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
     };
 
@@ -65,37 +70,57 @@ public sealed class AgentTaskRunner
         CancellationToken ct)
     {
         var started = Stopwatch.StartNew();
-        using var process = _start(launch);
-        using var registration = ct.Register(process.Dispose);
-
-        while (true)
+        var process = _start(launch);
+        using var registration = ct.Register(() => process.Dispose());
+        var worked = false;
+        var switches = 0;
+        try
         {
-            string? line;
-            try
+            while (true)
             {
-                line = await process.ReadLineAsync(ct).ConfigureAwait(false);
-            }
-            catch (Exception) when (ct.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(ct);
-            }
+                string? line;
+                try
+                {
+                    line = await process.ReadLineAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception) when (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(ct);
+                }
 
-            if (line is null)
-            {
-                ct.ThrowIfCancellationRequested();
-                var failed = new AgentTaskEvent.Finished(
-                    "Claude Code stopped before finishing. " + process.StandardErrorTail,
-                    IsError: true, Turns: 0, started.Elapsed, PermissionDenials: 0);
-                onEvent(failed);
-                return failed;
-            }
+                if (line is null)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var failed = new AgentTaskEvent.Finished(
+                        "Claude Code stopped before finishing. " + process.StandardErrorTail,
+                        IsError: true, Turns: 0, started.Elapsed, PermissionDenials: 0);
+                    onEvent(failed);
+                    return failed;
+                }
 
-            foreach (var evt in ParseLine(line))
-            {
-                onEvent(evt);
-                if (evt is AgentTaskEvent.Finished finished)
-                    return finished;
+                foreach (var evt in ParseLine(line))
+                {
+                    // The account hit its usage limit before doing anything: start over on the next one
+                    // (break reads the new process from its first line).
+                    if (evt is AgentTaskEvent.Finished { IsError: true } limited && !worked &&
+                        switches < ClaudeCodeAccounts.MaxSwitchesPerRequest &&
+                        ClaudeCodeAccounts.IsUsageLimit(limited.Result) && ClaudeCodeAccounts.SwitchAfterLimit(limited.Result))
+                    {
+                        switches++;
+                        process.Dispose();
+                        process = _start(launch);
+                        break;
+                    }
+                    if (evt is AgentTaskEvent.Step) worked = true;
+                    onEvent(evt);
+                    if (evt is AgentTaskEvent.Finished finished)
+                        return finished;
+                }
             }
+        }
+        finally
+        {
+            process.Dispose();
         }
     }
 
@@ -162,6 +187,9 @@ public sealed class AgentTaskRunner
             "mcp__clicky__look" => "Looking at your screen",
             "mcp__clicky__point" => "Pointing at " + (Field("label") is { Length: > 0 } l ? l : "something"),
             "mcp__clicky__act" => $"Asking to {Field("action_type")} {Field("target")}".TrimEnd(),
+            "mcp__clicky__windows" => "Checking which apps are open",
+            "mcp__clicky__inspect" => "Reading " + (Field("window") is { Length: > 0 } w ? w : "an app"),
+            "mcp__clicky__control" => Field("action") == "read" ? "Reading a control" : $"Asking to {Field("action")} a control",
             "WebSearch" => $"Searching the web for “{Field("query")}”",
             "WebFetch" => $"Reading {Field("url")}",
             "Read" => $"Reading {Path.GetFileName(Field("file_path"))}",
@@ -190,6 +218,8 @@ public sealed class AgentTaskRunner
             args.AddRange(new[] { "--mcp-config", launch.McpConfigPath! });
         if (!string.IsNullOrWhiteSpace(launch.PermissionPromptTool))
             args.AddRange(new[] { "--permission-prompt-tool", launch.PermissionPromptTool! });
+        if (!string.IsNullOrWhiteSpace(launch.AppendSystemPrompt))
+            args.AddRange(new[] { "--append-system-prompt", launch.AppendSystemPrompt! });
         if (launch.AllowedTools.Count > 0)
             args.AddRange(new[] { "--allowedTools", string.Join(",", launch.AllowedTools) });
         return args;

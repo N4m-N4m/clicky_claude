@@ -11,7 +11,8 @@ public sealed record ClaudeCodeLaunch(
     string Model,
     string SystemPrompt,
     string Effort,
-    string WorkingDirectory);
+    string WorkingDirectory,
+    string? ConfigDirectory = null); // the Claude account (CLAUDE_CONFIG_DIR); null = the default sign-in
 
 /// <summary>
 /// One running <c>claude -p</c> process speaking stream-json over stdin/stdout.
@@ -88,37 +89,56 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _turnLock.WaitAsync(ct).ConfigureAwait(false);
 
-        var launch = LaunchFor(systemPrompt);
         IClaudeCodeProcess? process = null;
         try
         {
-            process = TakeSpare(launch) ?? _startProcess(launch);
-            await process.WriteLineAsync(BuildUserMessageLine(history, screens, userText), ct)
-                .ConfigureAwait(false);
-
-            // Start the next turn's process while this one streams.
-            StartSpare(launch);
-
-            while (true)
+            // One attempt per account: when the account in use hits its usage limit before
+            // answering, the next account takes over and the same request is sent again.
+            for (var attempt = 0; ; attempt++)
             {
-                var line = await process.ReadLineAsync(ct).ConfigureAwait(false);
-                if (line is null)
+                var launch = LaunchFor(systemPrompt);
+                process = TakeSpare(launch) ?? _startProcess(launch);
+                await process.WriteLineAsync(BuildUserMessageLine(history, screens, userText), ct)
+                    .ConfigureAwait(false);
+
+                // Start the next turn's process while this one streams.
+                StartSpare(launch);
+
+                var answered = false;
+                var retry = false;
+                while (true)
                 {
-                    throw new InvalidOperationException(
-                        "Claude Code exited before finishing the answer. " +
-                        "Check that `claude` is installed and signed in (run `claude` then /login). " +
-                        process.StandardErrorTail);
+                    var line = await process.ReadLineAsync(ct).ConfigureAwait(false);
+                    if (line is null)
+                    {
+                        throw new InvalidOperationException(
+                            "Claude Code exited before finishing the answer. " +
+                            "Check that `claude` is installed and signed in (run `claude` then /login). " +
+                            process.StandardErrorTail);
+                    }
+
+                    var evt = ParseEvent(line);
+                    if (evt.TextDelta is not null)
+                    {
+                        answered = true;
+                        yield return evt.TextDelta;
+                    }
+                    if (evt.IsResult)
+                    {
+                        if (evt.ErrorMessage is not null)
+                        {
+                            retry = !answered && attempt < ClaudeCodeAccounts.MaxSwitchesPerRequest &&
+                                    ClaudeCodeAccounts.IsUsageLimit(evt.ErrorMessage) &&
+                                    ClaudeCodeAccounts.SwitchAfterLimit(evt.ErrorMessage);
+                            if (!retry) throw new InvalidOperationException($"Claude Code error: {evt.ErrorMessage}");
+                        }
+                        break;
+                    }
                 }
 
-                var evt = ParseEvent(line);
-                if (evt.TextDelta is not null)
-                    yield return evt.TextDelta;
-                if (evt.IsResult)
-                {
-                    if (evt.ErrorMessage is not null)
-                        throw new InvalidOperationException($"Claude Code error: {evt.ErrorMessage}");
-                    break;
-                }
+                process.Dispose();
+                process = null;
+                if (!retry) break;
             }
         }
         finally
@@ -129,7 +149,7 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
     }
 
     private ClaudeCodeLaunch LaunchFor(string systemPrompt) =>
-        new(_model, systemPrompt, _effort, _workingDirectory);
+        new(_model, systemPrompt, _effort, _workingDirectory, ClaudeCodeAccounts.ConfigDirectory());
 
     private IClaudeCodeProcess? TakeSpare(ClaudeCodeLaunch launch)
     {
@@ -325,20 +345,22 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
     {
         var promptFile = Path.Combine(Path.GetTempPath(), $"clicky-claude-prompt-{Guid.NewGuid():N}.txt");
         File.WriteAllText(promptFile, launch.SystemPrompt, new UTF8Encoding(false));
-        return StartProcess(BuildArguments(launch, promptFile), launch.WorkingDirectory, promptFile);
+        return StartProcess(BuildArguments(launch, promptFile), launch.WorkingDirectory, promptFile, launch.ConfigDirectory);
     }
 
     /// <summary>Starts an agent task process (see <see cref="AgentTaskRunner"/>).</summary>
     public static IClaudeCodeProcess StartAgent(AgentTaskLaunch launch)
     {
         Directory.CreateDirectory(launch.WorkingDirectory);
-        var process = (ClaudeCodeCliProcess)StartProcess(AgentTaskRunner.BuildArguments(launch), launch.WorkingDirectory, tempFile: null);
+        var process = (ClaudeCodeCliProcess)StartProcess(AgentTaskRunner.BuildArguments(launch), launch.WorkingDirectory,
+            tempFile: null, ClaudeCodeAccounts.ConfigDirectory());
         // -p with a prompt argument still waits for stdin to close.
         process._process.StandardInput.Close();
         return process;
     }
 
-    private static IClaudeCodeProcess StartProcess(IReadOnlyList<string> arguments, string workingDirectory, string? tempFile)
+    private static IClaudeCodeProcess StartProcess(IReadOnlyList<string> arguments, string workingDirectory, string? tempFile,
+        string? configDirectory)
     {
         var psi = new ProcessStartInfo
         {
@@ -355,17 +377,7 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
         };
         foreach (var arg in arguments)
             psi.ArgumentList.Add(arg);
-
-        // An API key in the environment would make Claude Code bill that key
-        // instead of the user's subscription.
-        psi.Environment.Remove("ANTHROPIC_API_KEY");
-        psi.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
-
-        // When Clicky itself was started from inside a Claude Code session,
-        // don't let its processes attach to that session (messaging socket,
-        // child-session markers). CLAUDE_CONFIG_DIR stays: it locates the sign-in.
-        foreach (var name in InheritedSessionVariables)
-            psi.Environment.Remove(name);
+        ApplyEnvironment(psi, configDirectory);
 
         try
         {
@@ -380,6 +392,27 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
                 "Claude Code (`claude`) was not found. Install it from https://claude.com/claude-code " +
                 "and sign in, or set CLICKY_CLAUDE_PATH.", ex);
         }
+    }
+
+    /// <summary>
+    /// The environment every <c>claude</c> process gets: no API key (it would bill that key
+    /// instead of the subscription), none of a parent Claude Code session's markers, and the
+    /// chosen account's config folder when one is set.
+    /// </summary>
+    internal static void ApplyEnvironment(ProcessStartInfo psi, string? configDirectory)
+    {
+        psi.Environment.Remove("ANTHROPIC_API_KEY");
+        psi.Environment.Remove("ANTHROPIC_AUTH_TOKEN");
+
+        // When Clicky itself was started from inside a Claude Code session,
+        // don't let its processes attach to that session (messaging socket,
+        // child-session markers). CLAUDE_CONFIG_DIR stays unless an account
+        // is chosen: it locates the sign-in.
+        foreach (var name in InheritedSessionVariables)
+            psi.Environment.Remove(name);
+
+        if (!string.IsNullOrEmpty(configDirectory))
+            psi.Environment["CLAUDE_CONFIG_DIR"] = configDirectory;
     }
 
     public string StandardErrorTail

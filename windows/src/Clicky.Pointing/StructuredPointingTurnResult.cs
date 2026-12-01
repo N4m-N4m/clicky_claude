@@ -33,11 +33,25 @@ public sealed record PointIntent
     };
 }
 
+/// <summary>What the user's turn turned out to be: a question to answer, something to show step by step, or a task to do.</summary>
+public enum TurnRoute
+{
+    Answer,
+    Guide,
+    Do,
+}
+
 public sealed record PointingTurnResult
 {
     public required string SpokenText { get; init; }
     public required PointIntent PointIntent { get; init; }
     public IReadOnlyList<PointIntent> PointIntents { get; init; } = [];
+
+    /// <summary>Answer unless the model handed the turn to a guide or a task.</summary>
+    public TurnRoute Route { get; init; } = TurnRoute.Answer;
+
+    /// <summary>For a guide or a task: the request restated so it stands on its own.</summary>
+    public string? Goal { get; init; }
 }
 
 public enum DrawingDirectiveKind
@@ -72,11 +86,20 @@ public static class StructuredPointingTurnParser
                 var spokenText = ReadString(root, "spokenText") ?? string.Empty;
                 var intents = ParsePointIntents(root);
                 var intent = intents.FirstOrDefault() ?? PointIntent.None("missing_point_intent");
+                var goal = ReadString(root, "goal")?.Trim();
+                var route = (ReadString(root, "route") ?? "").Trim().ToLowerInvariant() switch
+                {
+                    "guide" when !string.IsNullOrEmpty(goal) => TurnRoute.Guide,
+                    "do" when !string.IsNullOrEmpty(goal) => TurnRoute.Do,
+                    _ => TurnRoute.Answer,
+                };
                 return new PointingTurnResult
                 {
                     SpokenText = spokenText.Trim(),
                     PointIntent = intent,
                     PointIntents = intents,
+                    Route = route,
+                    Goal = route == TurnRoute.Answer ? null : goal,
                 };
             }
         }

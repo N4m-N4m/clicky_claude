@@ -17,7 +17,8 @@ internal sealed class GuideController : IGuideView, IDisposable
     private readonly Dispatcher _ui;
     private readonly OverlayWindowManager? _overlay;
     private readonly ISpeechSynthesizer _voice;
-    private readonly ILlmClient _llm;
+    private readonly ILlmClient _planner;
+    private readonly ILlmClient _checker;
     private readonly GuideCardWindow _card;
     private readonly GuideSession _session;
     private UserInputWatcher? _watcher;
@@ -26,12 +27,28 @@ internal sealed class GuideController : IGuideView, IDisposable
 
     public event Action? Closed;
 
-    public GuideController(string goal, ILlmClient llm, ISpeechSynthesizer voice, OverlayWindowManager? overlay, Dispatcher ui)
+    /// <summary>Raised once when the guide ends (done, stuck or stopped), off the UI thread.</summary>
+    public event Action<GuideOutcome>? Ended;
+
+    /// <summary>The user rated the finished guide on its card (again with a comment once sent).</summary>
+    public event Action<TurnRating, string?>? Reviewed;
+
+    /// <summary>Raised when the plan is written or revised, off the UI thread.</summary>
+    public event Action<IReadOnlyList<string>>? PlanChanged;
+
+    /// <param name="planner">The picked model: writes and revises the plan.</param>
+    /// <param name="checker">A fast model: checks each step and points.</param>
+    /// <param name="plan">An earlier plan to replay.</param>
+    /// <param name="learnApp">Clicky's notes about the app in front (mapping it first when needed).</param>
+    public GuideController(string goal, ILlmClient planner, ILlmClient checker, ISpeechSynthesizer voice,
+        OverlayWindowManager? overlay, Dispatcher ui, IReadOnlyList<string>? plan = null,
+        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null)
     {
         _ui = ui;
         _overlay = overlay;
         _voice = voice;
-        _llm = llm;
+        _planner = planner;
+        _checker = checker;
         _card = new GuideCardWindow(goal);
         _card.SkipRequested += () => _ = _session!.SkipAsync();
         _card.StopRequested += () =>
@@ -39,8 +56,16 @@ internal sealed class GuideController : IGuideView, IDisposable
             if (_session!.IsFinished) Close();
             else _session.Stop();
         };
-        _session = new GuideSession(goal, llm, CaptureAsync, this);
-        _session.Ended += () => _ui.InvokeAsync(() => _watcher?.Dispose());
+        _session = new GuideSession(goal, planner, checker, CaptureAsync, this, plan: plan,
+            appState: _ => AppStateProbe.SnapshotAsync(ClickyWindows.WorkingWindow()),
+            learnApp: learnApp);
+        _session.PlanChanged += steps => PlanChanged?.Invoke(steps);
+        _session.Ended += () =>
+        {
+            _ui.InvokeAsync(() => _watcher?.Dispose());
+            if (_session.Outcome is { } outcome) Ended?.Invoke(outcome);
+        };
+        _card.Reviewed += (rating, feedback) => Reviewed?.Invoke(rating, feedback);
     }
 
     public bool IsRunning => !_session.IsFinished;
@@ -68,7 +93,20 @@ internal sealed class GuideController : IGuideView, IDisposable
             UserInputEvent.TypedCharacter => new GuideInput.Typing(),
             _ => null,
         };
-        if (input is not null) _session.OnUserInput(input);
+        if (input is GuideInput.Click click)
+        {
+            // Name what was clicked from the app itself, off the input hook (which must
+            // return at once); the check waits for the UI to settle anyway.
+            _ = Task.Run(async () =>
+            {
+                var target = await AppStateProbe.DescribeAtAsync(click.Position).ConfigureAwait(false);
+                _session.OnUserInput(click with { Target = target });
+            });
+        }
+        else if (input is not null)
+        {
+            _session.OnUserInput(input);
+        }
     }
 
     /// <summary>Screenshot without Clicky's cursor and ring in it (they would confuse the model).</summary>
@@ -96,19 +134,25 @@ internal sealed class GuideController : IGuideView, IDisposable
 
     // ---- IGuideView (called from background threads) ----
 
-    public void ShowStep(int number, string instruction, string? detail) =>
+    public void ShowStep(int number, int total, string instruction, string? detail) =>
         _ui.InvokeAsync(() =>
         {
             _overlay?.SetThinking(false);
             _overlay?.SetGuideStep(number);
-            _card.ShowStep(number, instruction, detail);
+            _card.ShowStep(number, total, instruction, detail);
         });
 
-    // "Looking…" means Claude is checking the screen: show the thinking spinner meanwhile.
+    // "Planning…", "Looking…", "Rethinking…": a model is at work, so the cursor shows the thinking spinner.
     public void ShowStatus(string status) => _ui.InvokeAsync(() =>
     {
-        _overlay?.SetThinking(status.StartsWith("Looking", StringComparison.Ordinal));
+        _overlay?.SetThinking(status.EndsWith('…'));
         _card.ShowStatus(status);
+    });
+
+    public void ShowPreparing(string text) => _ui.InvokeAsync(() =>
+    {
+        _overlay?.SetThinking(true);
+        _card.ShowPreparing(text);
     });
 
     public void PointAt(System.Windows.Point screenPoint, System.Drawing.Rectangle displayBounds, string label) =>
@@ -122,6 +166,7 @@ internal sealed class GuideController : IGuideView, IDisposable
                 Point = screenPoint,
                 Radius = 34,
             };
+            _card.AvoidPoint(screenPoint); // never cover what the step points at
             _overlay?.FlyTo(screenPoint, displayBounds, label);
             _overlay?.DrawAnnotations(new[] { _ring }, persistent: true);
         });
@@ -137,7 +182,6 @@ internal sealed class GuideController : IGuideView, IDisposable
         _overlay?.SetThinking(false);
         _overlay?.FinishGuideSteps(success);
         _card.ShowFinished(message, success);
-        DebugLog.Write($"[GUIDE] finished success={success} steps={_session.CompletedSteps.Count}");
     });
 
     public void Speak(string text)
@@ -168,7 +212,8 @@ internal sealed class GuideController : IGuideView, IDisposable
         _overlay?.DrawAnnotations(Array.Empty<OverlayAnnotationTarget>());
         _overlay?.SetGuideStep(null);
         _card.Close();
-        (_llm as IDisposable)?.Dispose();
+        (_planner as IDisposable)?.Dispose();
+        if (!ReferenceEquals(_checker, _planner)) (_checker as IDisposable)?.Dispose();
         _voice.Dispose();
     }
 }

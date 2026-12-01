@@ -29,7 +29,9 @@ def _use_repo_bridge_if_unset():
 
     if os.environ.get("CLICKY_BRIDGE_COMMAND") or platform.system() != "Windows":
         return
-    builds = sorted((ROOT.parent / "windows" / "src" / "Clicky.Bridge" / "bin" / "Release").glob("net*/Clicky.Bridge.exe"))
+    # Newest build wins: sorting by name would put net8.0 after net10.0.
+    builds = sorted((ROOT.parent / "windows" / "src" / "Clicky.Bridge" / "bin" / "Release").glob("net*/Clicky.Bridge.exe"),
+                    key=lambda p: p.stat().st_mtime)
     if builds:
         os.environ["CLICKY_BRIDGE_COMMAND"] = f'"{builds[-1]}"'
 

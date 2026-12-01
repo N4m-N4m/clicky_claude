@@ -101,7 +101,9 @@ public sealed class AgentTaskManager : IDisposable
             AgentName: agent,
             McpConfigPath: _mcpConfigPath,
             AllowedTools: AgentTaskRunner.DefaultAllowedTools,
-            PermissionPromptTool: _mcpConfigPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool);
+            // The permission prompt is answered by Clicky's own MCP server.
+            PermissionPromptTool: _workspace.McpScriptPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool,
+            AppendSystemPrompt: _workspace.SystemPromptAddition());
 
         _ = Task.Run(() => RunAsync(task, launch));
         return task;

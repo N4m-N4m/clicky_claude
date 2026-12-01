@@ -1,0 +1,53 @@
+<UserControl x:Class="Clicky.App.TurnReview"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}"
+             Foreground="{StaticResource TextPrimary}">
+    <!--
+        Rate a finished turn, bottom left under it: where the eye lands after reading.
+        Thumbs save at once; the comment box opens so the reason can be added, and
+        "Thanks" confirms it was kept.
+    -->
+    <StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <ToggleButton x:Name="GoodButton" AutomationProperties.AutomationId="RateGood"
+                          AutomationProperties.Name="Rate good" ToolTip="This worked"
+                          Style="{StaticResource IconButton}" Padding="6,4" MinHeight="26"
+                          Click="Good_Click">
+                <TextBlock Text="&#xE8E1;" FontFamily="{StaticResource IconFont}" FontSize="13" />
+            </ToggleButton>
+            <ToggleButton x:Name="BadButton" AutomationProperties.AutomationId="RateBad"
+                          AutomationProperties.Name="Rate bad" ToolTip="This didn't work"
+                          Style="{StaticResource IconButton}" Padding="6,4" MinHeight="26" Margin="2,0,0,0"
+                          Click="Bad_Click">
+                <TextBlock Text="&#xE8E0;" FontFamily="{StaticResource IconFont}" FontSize="13" />
+            </ToggleButton>
+            <TextBlock x:Name="ThanksText" AutomationProperties.AutomationId="RateThanks"
+                       Text="Thanks, noted" FontSize="12" Foreground="{StaticResource TextTertiary}"
+                       VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed" />
+        </StackPanel>
+
+        <!-- Indented by the thumbs' padding, so the box lines up with the glyphs and the text above. -->
+        <Grid x:Name="FeedbackRow" Margin="6,8,0,0" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="FeedbackBox" AutomationProperties.AutomationId="RateFeedback"
+                     AutomationProperties.Name="Feedback"
+                     Style="{StaticResource Field}" Padding="10,6" MaxLength="2000"
+                     TextWrapping="Wrap" MaxHeight="96" VerticalScrollBarVisibility="Auto"
+                     KeyDown="FeedbackBox_KeyDown" TextChanged="FeedbackBox_TextChanged" />
+            <TextBlock x:Name="FeedbackPlaceholder" IsHitTestVisible="False"
+                       Margin="11,0,0,0" VerticalAlignment="Center" FontSize="13"
+                       Foreground="{StaticResource TextTertiary}" />
+            <Button x:Name="SkipButton" Grid.Column="1" AutomationProperties.AutomationId="RateSkip"
+                    Style="{StaticResource QuietButton}" Content="Skip" Margin="8,0,0,0"
+                    VerticalAlignment="Center" Click="Skip_Click" />
+            <Button x:Name="SendButton" Grid.Column="2" AutomationProperties.AutomationId="RateSend"
+                    Style="{StaticResource SoftButton}" Content="Send" Margin="4,0,0,0"
+                    VerticalAlignment="Center" IsEnabled="False" Click="Send_Click" />
+        </Grid>
+    </StackPanel>
+</UserControl>

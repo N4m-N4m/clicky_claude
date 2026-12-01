@@ -1,6 +1,7 @@
 <UserControl x:Class="Clicky.App.SessionView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Clicky.App"
              FontFamily="{StaticResource UiFont}"
              Foreground="{StaticResource TextPrimary}">
     <Grid>
@@ -11,17 +12,18 @@
         <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="24,16,20,20">
                 <!-- The turn in progress (recorded into the list when it ends). -->
-                <StackPanel x:Name="LiveTurn" Visibility="Collapsed" Margin="0,0,0,20">
-                    <TextBlock x:Name="LivePrompt" FontSize="12" Foreground="{StaticResource TextTertiary}" Padding="2,0,0,0"
+                <StackPanel x:Name="LiveTurn" Visibility="Collapsed" Margin="0,0,0,24">
+                    <TextBlock x:Name="LivePrompt" FontSize="13" Foreground="{StaticResource TextSecondary}" Padding="2,0,0,0"
                                TextWrapping="Wrap" Margin="0,0,0,6" />
                     <TextBox x:Name="LiveReply" Style="{StaticResource ReadOnlyText}" FontSize="14" />
-                    <TextBlock x:Name="LiveStatus" FontSize="12" Foreground="{StaticResource Accent}" Margin="0,6,0,0" />
+                    <TextBlock x:Name="LiveStatus" FontSize="12" Foreground="{StaticResource Accent}" Margin="2,6,0,0" />
                 </StackPanel>
 
                 <ItemsControl x:Name="Turns" AutomationProperties.AutomationId="SessionTurns">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Margin="0,0,0,20">
+                            <StackPanel Margin="0,0,0,24">
+                                <!-- What the user said: their own words, read before the answer. -->
                                 <Grid Margin="2,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -33,15 +35,54 @@
                                             Visibility="{Binding HasModeLabel, Converter={StaticResource BoolToVis}}">
                                         <TextBlock Text="{Binding ModeLabel}" FontSize="11" Foreground="{StaticResource TextSecondary}" />
                                     </Border>
-                                    <TextBlock Grid.Column="1" Text="{Binding Prompt}" FontSize="12"
-                                               Foreground="{StaticResource TextTertiary}" TextWrapping="Wrap" />
-                                    <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="11" Margin="12,0,0,0"
+                                    <TextBlock Grid.Column="1" Text="{Binding Prompt}" FontSize="13"
+                                               Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="11" Margin="12,1,0,0"
                                                Foreground="{StaticResource TextTertiary}" />
                                 </Grid>
+
+                                <!-- A guide's plan: each step says whether the user got through it. -->
+                                <ItemsControl ItemsSource="{Binding Steps}" Margin="2,2,0,8"
+                                              Visibility="{Binding HasSteps, Converter={StaticResource BoolToVis}}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="22" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe UI Symbol" FontSize="11"
+                                                           Foreground="{Binding GlyphBrush}" Margin="0,3,0,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13" TextWrapping="Wrap"
+                                                           Foreground="{Binding TextBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
                                 <TextBox Style="{StaticResource ReadOnlyText}" FontSize="14" Text="{Binding Reply, Mode=OneWay}"
                                          Visibility="{Binding HasReply, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="{Binding Error}" FontSize="13" Foreground="{StaticResource Error}" TextWrapping="Wrap" Margin="2,0,0,0"
                                            Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+
+                                <Grid Margin="-4,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <local:TurnReview Loaded="Review_Loaded" Submitted="Review_Submitted" />
+                                    <Button Grid.Column="1" Style="{StaticResource QuietButton}" VerticalAlignment="Top"
+                                            AutomationProperties.AutomationId="ReplayGuide"
+                                            ToolTip="Run this guide again from its steps"
+                                            Visibility="{Binding CanReplay, Converter={StaticResource BoolToVis}}"
+                                            Click="Replay_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="11"
+                                                       VerticalAlignment="Center" Margin="0,1,6,0" />
+                                            <TextBlock Text="Replay guide" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
                             </StackPanel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

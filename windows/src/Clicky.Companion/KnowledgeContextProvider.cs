@@ -7,10 +7,12 @@ public static class KnowledgeContextProvider
 {
     public const int MaxKnowledgeCharacters = 60000;
 
-    public static string KnowledgeRoot { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Clicky",
-        "knowledge");
+    // CLICKY_KNOWLEDGE_DIR moves it (the test suite sets it): prompts built in tests
+    // must not pick up the user's own knowledge files.
+    public static string KnowledgeRoot { get; } =
+        Environment.GetEnvironmentVariable("CLICKY_KNOWLEDGE_DIR") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Clicky", "knowledge");
 
     public static string BuildPrompt(string basePrompt)
     {

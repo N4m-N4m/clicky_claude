@@ -15,9 +15,12 @@ namespace Clicky.Companion;
 public static class DebugLog
 {
     private static readonly object _lock = new();
-    private static readonly string _logPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Clicky", "debug.log");
+    // CLICKY_DEBUG_LOG moves the log (the test suite sets it): runs of fake turns
+    // must never land in the user's log, which right-click reports quote.
+    private static readonly string _logPath =
+        Environment.GetEnvironmentVariable("CLICKY_DEBUG_LOG") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Clicky", "debug.log");
 
     /// <summary>Absolute path of the log file on disk (for tests and error UX).</summary>
     public static string LogFilePath => _logPath;

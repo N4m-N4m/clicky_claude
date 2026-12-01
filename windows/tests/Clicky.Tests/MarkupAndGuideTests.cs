@@ -124,28 +124,54 @@ public class MarkupAndGuideTests
         Assert.Equal(goal, g);
     }
 
+
     // ---- guide protocol ----
 
     [Fact]
-    public void Parse_ReadsStepWithPoint_EvenInsideAFence()
+    public void ParsePlan_ReadsStepsAndTheFirstTarget_EvenInsideAFence()
     {
-        var step = GuideProtocol.Parse("""
+        var plan = GuideProtocol.ParsePlan("""
             ```json
-            {"status":"step","previousStepDone":true,"instruction":"Click the File menu","detail":"top left","point":{"x":12,"y":8,"screen":1,"label":"File"}}
+            {"status":"plan","steps":[{"instruction":"Click the File menu","detail":"top left"},{"instruction":"Choose Export","detail":""}],
+             "finish":"Exported.","point":{"x":12,"y":8,"screen":1,"label":"File"}}
             ```
             """);
-        Assert.NotNull(step);
-        Assert.Equal("step", step!.Status);
-        Assert.True(step.PreviousStepDone);
-        Assert.Equal("Click the File menu", step.Instruction);
-        Assert.Equal((12, 8, 1, "File"), (step.Point!.X, step.Point.Y, step.Point.ScreenNumber, step.Point.Label));
+        Assert.NotNull(plan);
+        Assert.Equal("plan", plan!.Status);
+        Assert.Equal(new[] { "Click the File menu", "Choose Export" }, plan.Steps.Select(s => s.Instruction));
+        Assert.Equal("top left", plan.Steps[0].Detail);
+        Assert.Null(plan.Steps[1].Detail);
+        Assert.Equal("Exported.", plan.Finish);
+        Assert.Equal((12, 8, 1, "File"), (plan.Point!.X, plan.Point.Y, plan.Point.ScreenNumber, plan.Point.Label));
     }
 
     [Theory]
     [InlineData("no json here")]
-    [InlineData("""{"status":"step","instruction":""}""")]
+    [InlineData("""{"status":"plan","steps":[]}""")]
+    [InlineData("""{"status":"stuck"}""")]
     [InlineData("{broken")]
-    public void Parse_RejectsUnusableAnswers(string text) => Assert.Null(GuideProtocol.Parse(text));
+    public void ParsePlan_RejectsUnusableAnswers(string text) => Assert.Null(GuideProtocol.ParsePlan(text));
+
+    [Fact]
+    public void ParseCheck_ReadsProgressAndOffTrack()
+    {
+        var check = GuideProtocol.ParseCheck("""{"doneThrough":2,"onTrack":false,"note":"a save dialog is open","point":null}""");
+        Assert.Equal(2, check!.DoneThrough);
+        Assert.False(check.OnTrack);
+        Assert.Equal("a save dialog is open", check.Note);
+        Assert.Null(GuideProtocol.ParseCheck("""{"onTrack":true}"""));
+    }
+
+    [Fact]
+    public void CheckText_MarksDoneAndCurrentSteps()
+    {
+        var text = GuideProtocol.BuildCheckText("export", new[] { new GuidePlanStep("A"), new GuidePlanStep("B"), new GuidePlanStep("C") }, 1, "the user pressed Enter");
+        Assert.Contains("1. A  (done)", text);
+        Assert.Contains("2. B  (current step)", text);
+        Assert.Contains("3. C", text);
+        Assert.DoesNotContain("3. C  (", text);
+        Assert.Contains("what just happened: the user pressed Enter", text);
+    }
 
     [Fact]
     public void DescribeInput_ReportsClickInScreenshotPixels_AndNeverTypedText()
@@ -158,17 +184,19 @@ public class MarkupAndGuideTests
 
     // ---- guide session ----
 
+    /// <summary>Answers in order and checks it was asked in its role (planner or checker).</summary>
     private sealed class ScriptedLlm : ILlmClient
     {
+        private readonly string _role;
         private readonly Queue<string> _answers;
         public List<string> UserTexts { get; } = new();
-        public ScriptedLlm(params string[] answers) => _answers = new Queue<string>(answers);
+        public ScriptedLlm(string role, params string[] answers) { _role = role; _answers = new Queue<string>(answers); }
 
         public async IAsyncEnumerable<string> SendAsync(IReadOnlyList<Message> history, IReadOnlyList<CapturedScreen> screens,
             string systemPrompt, string userText, [EnumeratorCancellation] CancellationToken ct = default)
         {
             UserTexts.Add(userText);
-            Assert.Equal(GuideProtocol.SystemPrompt, systemPrompt);
+            Assert.Equal(_role == "planner" ? GuideProtocol.PlannerPrompt : GuideProtocol.CheckerPrompt, systemPrompt);
             Assert.Contains("image dimensions", screens[0].Label);
             await Task.Yield();
             yield return _answers.Dequeue();
@@ -178,94 +206,349 @@ public class MarkupAndGuideTests
     private sealed class RecordingView : IGuideView
     {
         public List<string> Log { get; } = new();
-        public void ShowStep(int number, string instruction, string? detail) => Log.Add($"step {number}: {instruction}");
+        public void ShowStep(int number, int total, string instruction, string? detail) => Log.Add($"step {number}/{total}: {instruction}");
         public void ShowStatus(string status) => Log.Add("status: " + status);
+        public void ShowPreparing(string text) => Log.Add("preparing: " + text);
         public void PointAt(System.Windows.Point p, Rectangle bounds, string label) => Log.Add($"point {label} {p.X:0},{p.Y:0}");
         public void ClearPointer() => Log.Add("clear pointer");
         public void ShowFinished(string message, bool success) => Log.Add($"finished {success}: {message}");
         public void Speak(string text) => Log.Add("say: " + text);
     }
 
-    private static GuideSession NewSession(ScriptedLlm llm, RecordingView view, List<TimeSpan>? delays = null) =>
-        new("export this as PDF", llm, _ => Task.FromResult(Screens), view,
-            (d, ct) => { delays?.Add(d); return Task.CompletedTask; });
+    private static GuideSession NewSession(ScriptedLlm planner, ScriptedLlm checker, RecordingView view,
+        List<TimeSpan>? delays = null, IReadOnlyList<string>? plan = null) =>
+        new("export this as PDF", planner, checker, _ => Task.FromResult(Screens), view,
+            (d, ct) => { delays?.Add(d); return Task.CompletedTask; }, plan);
 
     private static async Task Settle() { for (var i = 0; i < 20; i++) await Task.Delay(10); }
 
+    private const string ThreeStepPlan = """
+        {"status":"plan","steps":[{"instruction":"Click File"},{"instruction":"Click Export as PDF"},{"instruction":"Press Save"}],
+         "finish":"All done, the PDF is saved.","point":{"x":960,"y":540,"screen":2,"label":"File"}}
+        """;
+
     [Fact]
-    public async Task Guide_AdvancesOnUserInput_AndFinishes()
+    public async Task Guide_PlansOnce_ThenTheCheckerMovesItOn_AndFinishes()
     {
-        var llm = new ScriptedLlm(
-            """{"status":"step","previousStepDone":false,"instruction":"Click File","point":{"x":960,"y":540,"screen":2,"label":"File"}}""",
-            """{"status":"step","previousStepDone":true,"instruction":"Click Export as PDF","point":null}""",
-            """{"status":"done","previousStepDone":true,"instruction":"All done, the PDF is saved."}""");
+        var planner = new ScriptedLlm("planner", ThreeStepPlan);
+        var checker = new ScriptedLlm("checker",
+            """{"doneThrough":1,"onTrack":true,"point":null}""",
+            """{"doneThrough":3,"onTrack":true,"point":null}""");
         var view = new RecordingView();
         var delays = new List<TimeSpan>();
         var ended = false;
-        using var guide = NewSession(llm, view, delays);
+        IReadOnlyList<string>? planned = null;
+        using var guide = NewSession(planner, checker, view, delays);
         guide.Ended += () => ended = true;
+        guide.PlanChanged += p => planned = p;
 
         await guide.StartAsync();
-        Assert.Contains("step 1: Click File", view.Log);
+        Assert.Contains("status: Planning…", view.Log);
+        Assert.Contains("step 1/3: Click File", view.Log);
         // screen 2 is downscaled 2x: screenshot (960,540) is desktop (1920+1920, 1080).
         Assert.Contains("point File 3840,1080", view.Log);
         Assert.Contains("say: Click File", view.Log);
+        Assert.Equal(new[] { "Click File", "Click Export as PDF", "Press Save" }, planned);
 
         guide.OnUserInput(new GuideInput.Click(new Point(3840, 1080), false));
         await Settle();
-        Assert.Contains("the user clicked at x=960, y=540 on screen 2", llm.UserTexts[1]);
-        Assert.Contains("current step: Click File", llm.UserTexts[1]);
-        Assert.Contains("step 2: Click Export as PDF", view.Log);
+        Assert.Contains("the user clicked at x=960, y=540 on screen 2", checker.UserTexts[0]);
+        Assert.Contains("1. Click File  (current step)", checker.UserTexts[0]);
+        Assert.Contains("step 2/3: Click Export as PDF", view.Log);
         Assert.Contains("clear pointer", view.Log);
         Assert.Equal(new[] { "Click File" }, guide.CompletedSteps);
 
+        // Two steps at once: the checker may jump ahead, which ends the guide.
         guide.OnUserInput(new GuideInput.Keys("Enter"));
         await Settle();
         Assert.True(ended);
         Assert.True(guide.IsFinished);
         Assert.Contains("finished True: All done, the PDF is saved.", view.Log);
+        Assert.Single(planner.UserTexts); // the expensive model was asked once
         Assert.All(delays, d => Assert.Equal(TimeSpan.FromMilliseconds(700), d));
     }
 
     [Fact]
-    public async Task Guide_KeepsTheStep_WhenTheModelSaysItIsNotDone()
+    public async Task Guide_KeepsTheStep_WhenTheCheckerSaysItIsNotDone()
     {
-        var llm = new ScriptedLlm(
-            """{"status":"step","previousStepDone":false,"instruction":"Click File"}""",
-            """{"status":"step","previousStepDone":false,"instruction":"Click File, at the very top left"}""");
+        var planner = new ScriptedLlm("planner", ThreeStepPlan);
+        var checker = new ScriptedLlm("checker", """{"doneThrough":0,"onTrack":true,"detail":"it's at the very top left"}""");
         var view = new RecordingView();
-        using var guide = NewSession(llm, view);
+        using var guide = NewSession(planner, checker, view);
 
         await guide.StartAsync();
         guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
         await Settle();
 
         Assert.Empty(guide.CompletedSteps);
-        Assert.Contains("step 1: Click File, at the very top left", view.Log);
+        Assert.Equal(2, view.Log.Count(l => l == "step 1/3: Click File"));
         Assert.Contains("status: Not quite yet. Your turn", view.Log);
+        Assert.Single(view.Log, l => l == "say: Click File"); // said once, not every check
+        Assert.Equal(1, guide.Retries);
+    }
+
+    [Fact]
+    public async Task Guide_AsksThePlannerAgain_WhenTheCheckerSaysTheScreenNoLongerFits()
+    {
+        var planner = new ScriptedLlm("planner", ThreeStepPlan,
+            """{"status":"plan","steps":[{"instruction":"Close the error dialog"},{"instruction":"Click Export as PDF"}],"point":null}""");
+        var checker = new ScriptedLlm("checker",
+            """{"doneThrough":1,"onTrack":false,"note":"an error dialog says the printer is missing"}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+        await Settle();
+
+        Assert.Contains("status: Rethinking…", view.Log);
+        Assert.Contains("what went wrong: an error dialog says the printer is missing", planner.UserTexts[1]);
+        Assert.Contains("1. Click File", planner.UserTexts[1]); // done steps are kept
+        Assert.Equal(new[] { "Click File", "Close the error dialog", "Click Export as PDF" }, guide.Plan);
+        Assert.Contains("step 2/3: Close the error dialog", view.Log);
+        Assert.Equal(1, guide.Replans);
+    }
+
+    [Fact]
+    public async Task Guide_MakesAStepEasier_AfterRepeatedMisses()
+    {
+        var notDone = """{"doneThrough":0,"onTrack":true}""";
+        var planner = new ScriptedLlm("planner", ThreeStepPlan,
+            """{"status":"plan","steps":[{"instruction":"Move the pointer to the top left corner"},{"instruction":"Click File"}]}""");
+        var checker = new ScriptedLlm("checker", notDone, notDone, notDone);
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        for (var i = 0; i < GuideSession.RetriesBeforeReplan; i++)
+        {
+            guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+            await Settle();
+        }
+
+        Assert.Contains("too hard or unclear", planner.UserTexts[1]);
+        Assert.Equal("Move the pointer to the top left corner", guide.CurrentStep);
+    }
+
+    [Fact]
+    public async Task Guide_KeepsTheRingStill_WhenARepeatedStepPointsAtTheSameSpot()
+    {
+        var planner = new ScriptedLlm("planner",
+            """{"status":"plan","steps":[{"instruction":"Select the left leg"},{"instruction":"Press G"}],"point":{"x":100,"y":100,"screen":1,"label":"leg"}}""");
+        var checker = new ScriptedLlm("checker",
+            """{"doneThrough":0,"onTrack":true,"point":{"x":110,"y":104,"screen":1,"label":"leg"}}""",
+            """{"doneThrough":0,"onTrack":true,"point":{"x":400,"y":300,"screen":1,"label":"leg"}}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+        await Settle();
+        Assert.Single(view.Log, l => l.StartsWith("point leg")); // 10 px away: not moved
+        guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+        await Settle();
+        Assert.Equal(2, view.Log.Count(l => l.StartsWith("point leg"))); // far away: moved
+        Assert.Equal(2, guide.Retries);
+    }
+
+    [Fact]
+    public async Task Guide_Replay_SkipsPlanning_AndChecksWhereTheUserIs()
+    {
+        var planner = new ScriptedLlm("planner");
+        var checker = new ScriptedLlm("checker", """{"doneThrough":1,"onTrack":true,"point":null}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view, plan: new[] { "Click File", "Click Export as PDF", "Press Save" });
+
+        await guide.StartAsync();
+
+        Assert.Empty(planner.UserTexts);
+        Assert.Contains("started again from an earlier plan", checker.UserTexts[0]);
+        Assert.Contains("step 2/3: Click Export as PDF", view.Log);
+        Assert.Equal(0, guide.Retries); // the first look isn't a miss
+    }
+
+    [Fact]
+    public async Task Guide_Outcome_ListsTheStepsMarksTheUnfinishedOne_AndKeepsThePlan()
+    {
+        var planner = new ScriptedLlm("planner",
+            """{"status":"plan","steps":[{"instruction":"Open the UV menu"},{"instruction":"Choose Unwrap"},{"instruction":"Check the seams"}]}""");
+        var checker = new ScriptedLlm("checker", """{"doneThrough":1,"onTrack":true}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+        Assert.Null(guide.Outcome);
+
+        await guide.StartAsync();
+        guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+        await Settle();
+        guide.Stop();
+
+        var outcome = guide.Outcome!;
+        Assert.False(outcome.Success);
+        Assert.Equal("Guide stopped.", outcome.Message);
+        Assert.Equal(new[] { "Open the UV menu", "Choose Unwrap (not finished)" }, outcome.Steps);
+        Assert.Equal(new[] { "Open the UV menu", "Choose Unwrap", "Check the seams" }, outcome.Plan);
+    }
+
+    [Fact]
+    public async Task Guide_Skip_MovesOnWithoutWaitingForTheModel()
+    {
+        var planner = new ScriptedLlm("planner", ThreeStepPlan);
+        var checker = new ScriptedLlm("checker", """{"doneThrough":1,"onTrack":true,"point":null}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        await guide.SkipAsync();
+
+        Assert.Contains("step 2/3: Click Export as PDF", view.Log);
+        Assert.Contains("the user skipped a step", checker.UserTexts[0]);
+        Assert.Equal(new[] { "Click File" }, guide.CompletedSteps);
     }
 
     [Fact]
     public async Task Guide_WaitsLongerAfterTyping_AndStopEndsIt()
     {
-        var llm = new ScriptedLlm(
-            """{"status":"step","previousStepDone":false,"instruction":"Type the file name"}""",
-            """{"status":"step","previousStepDone":true,"instruction":"Press Save"}""");
+        var planner = new ScriptedLlm("planner",
+            """{"status":"plan","steps":[{"instruction":"Type the file name"},{"instruction":"Press Save"}]}""");
+        var checker = new ScriptedLlm("checker", """{"doneThrough":1,"onTrack":true}""");
         var view = new RecordingView();
         var delays = new List<TimeSpan>();
-        using var guide = NewSession(llm, view, delays);
+        using var guide = NewSession(planner, checker, view, delays);
 
         await guide.StartAsync();
         guide.OnUserInput(new GuideInput.Typing());
         await Settle();
         Assert.Equal(TimeSpan.FromMilliseconds(1500), delays.Single());
-        Assert.Contains("the user typed some text", llm.UserTexts[1]);
+        Assert.Contains("the user typed some text", checker.UserTexts[0]);
 
         guide.Stop();
         Assert.True(guide.IsFinished);
         Assert.Contains("finished False: Guide stopped.", view.Log);
         guide.OnUserInput(new GuideInput.Click(new Point(1, 1), false)); // ignored after stop
         await Settle();
-        Assert.Equal(2, llm.UserTexts.Count);
+        Assert.Single(checker.UserTexts);
+    }
+
+    [Fact]
+    public async Task Guide_EndsAtOnce_WhenThePlannerSaysItIsStuck()
+    {
+        var planner = new ScriptedLlm("planner", """{"status":"stuck","message":"Open Photoshop first."}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, new ScriptedLlm("checker"), view);
+
+        await guide.StartAsync();
+
+        Assert.Contains("finished False: Open Photoshop first.", view.Log);
+    }
+
+    [Fact]
+    public async Task Guide_KeepsGoingThroughManyRewrites_WhileTheUserMakesProgress()
+    {
+        // Each rewrite is followed by a finished step, so the guide never runs out of patience:
+        // the 19:19 InDesign guide stopped at step 27 of 35 because rewrites were counted in all.
+        var answers = new List<string> { ThreeStepPlan };
+        var checks = new List<string>();
+        for (var i = 0; i < 6; i++)
+        {
+            checks.Add("""{"doneThrough":0,"onTrack":false,"note":"a dialog opened"}""");
+            answers.Add("""{"status":"plan","steps":[{"instruction":"Close the dialog"},{"instruction":"Click File"}]}""");
+            checks.Add($$"""{"doneThrough":{{i + 1}},"onTrack":true}""");
+        }
+        var planner = new ScriptedLlm("planner", answers.ToArray());
+        var checker = new ScriptedLlm("checker", checks.ToArray());
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        for (var i = 0; i < checks.Count; i++)
+        {
+            guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+            await Settle();
+        }
+
+        Assert.False(guide.IsFinished);
+        Assert.Equal(6, guide.Replans);
+        Assert.Equal(6, guide.CompletedSteps.Count);
+    }
+
+    [Fact]
+    public async Task Guide_GivesUp_AfterRewritesInARowThatChangeNothing()
+    {
+        var offTrack = """{"doneThrough":0,"onTrack":false,"note":"wrong app"}""";
+        var rewrite = """{"status":"plan","steps":[{"instruction":"Switch to InDesign"}]}""";
+        var planner = new ScriptedLlm("planner", ThreeStepPlan, rewrite, rewrite, rewrite);
+        var checker = new ScriptedLlm("checker", offTrack, offTrack, offTrack, offTrack);
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        for (var i = 0; i < GuideSession.MaxReplansWithoutProgress + 1; i++)
+        {
+            guide.OnUserInput(new GuideInput.Click(new Point(5, 5), false));
+            await Settle();
+        }
+
+        Assert.True(guide.IsFinished);
+        Assert.Contains(view.Log, l => l.StartsWith("finished False: I keep losing track"));
+    }
+
+
+    [Fact]
+    public async Task Guide_GivesTheModelsTheAppsOwnState_WhatWasClicked_AndTheRecentPath()
+    {
+        var planner = new ScriptedLlm("planner", ThreeStepPlan);
+        var checker = new ScriptedLlm("checker", """{"doneThrough":1,"onTrack":true}""", """{"doneThrough":1,"onTrack":true}""");
+        var view = new RecordingView();
+        var learned = 0;
+        using var guide = new GuideSession("export this as PDF", planner, checker, _ => Task.FromResult(Screens), view,
+            (_, _) => Task.CompletedTask,
+            appState: _ => Task.FromResult<string?>("window: 'Poster1.indd' (InDesign)\nalso open: 'Export' (window)"),
+            learnApp: (status, _) =>
+            {
+                learned++;
+                status("Getting to know InDesign first: once per app");
+                return Task.FromResult<string?>("# InDesign\n- File > Export makes PDFs");
+            });
+
+        await guide.StartAsync();
+        guide.OnUserInput(new GuideInput.Click(new Point(3840, 1080), false, "'File' (menu item) in 'Application Bar'"));
+        await Settle();
+        guide.OnUserInput(new GuideInput.Keys("Enter"));
+        await Settle();
+
+        Assert.Equal(1, learned);
+        Assert.Contains("preparing: Getting to know InDesign first: once per app", view.Log);
+        Assert.Contains("clicky's notes about this app:", planner.UserTexts[0]);
+        Assert.Contains("File > Export makes PDFs", planner.UserTexts[0]);
+        Assert.Contains("also open: 'Export' (window)", planner.UserTexts[0]);
+        Assert.Contains("the user clicked 'File' (menu item) in 'Application Bar' at x=960, y=540 on screen 2", checker.UserTexts[0]);
+        Assert.Contains("app state (from the app itself):", checker.UserTexts[0]);
+        // The second check sees the first click in the path so far.
+        Assert.Contains("recent actions (oldest first):", checker.UserTexts[1]);
+        Assert.Contains("during step 1: the user clicked 'File' (menu item)", checker.UserTexts[1]);
+    }
+
+    // ---- routing backstop ----
+
+    [Theory]
+    [InlineData("how can i change the color of this mome logo within indesign to be one of the colors from the swatch.", "Intro.\n1. Select it.\n2. Open Swatches.\n3. Click the swatch.", true)]
+    [InlineData("so how do I export this?", "1. File\n2. Export\n3. Save", true)]
+    [InlineData("how can i change the color", "1. One\n2. Two", false)]              // two steps: an answer is fine
+    [InlineData("why is my logo not taking the swatch?", "1. a\n2. b\n3. c", false)] // a why question
+    public void Router_SpotsAHowToAnsweredWithAClickThroughList(string prompt, string reply, bool guide) =>
+        Assert.Equal(guide, VoiceTaskRouter.ShouldHaveBeenGuide(prompt, reply));
+
+    [Fact]
+    public void Router_KeepsTheIdeaBeforeTheList() =>
+        Assert.Equal("A png can't take a swatch.", VoiceTaskRouter.LeadBeforeSteps("A png can't take a swatch.\n\n1. Trace it\n2. Fill it"));
+
+    [Fact]
+    public void ErrorText_ShowsClaudesUsageLimitInsteadOfSomethingWentWrong()
+    {
+        var limit = new InvalidOperationException("Claude Code error: You've hit your 5-hour limit · resets 10:30pm (Europe/Budapest) · out of usage credits");
+        Assert.Equal("Claude's usage limit is reached: You've hit your 5-hour limit · resets 10:30pm (Europe/Budapest) · out of usage credits",
+            ErrorText.ForUser(limit, "generic"));
+        Assert.Equal("generic", ErrorText.ForUser(new InvalidOperationException("null reference"), "generic"));
+        Assert.Equal("Claude couldn't answer: Overloaded", ErrorText.ForUser(new Exception("Claude Code error: Overloaded"), "generic"));
     }
 }

@@ -681,4 +681,69 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <!--
+        Right-click menu (report a problem / request a change, plus edit commands in
+        fields). The same dark surface and stroke as the cards, a smaller radius
+        because it is a list, not a card, and one highlight for the item under the
+        pointer or keyboard focus.
+    -->
+
+    <Style x:Key="ClickyMenuItem" TargetType="MenuItem">
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Face" Background="Transparent" CornerRadius="{StaticResource RadiusSmall}" Padding="10,6">
+                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillHover}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ClickyMenu" TargetType="ContextMenu">
+        <Style.Resources>
+            <!-- Scoped here: app-wide item and separator styles would also restyle the tray menu. -->
+            <Style TargetType="MenuItem" BasedOn="{StaticResource ClickyMenuItem}" />
+            <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Separator">
+                            <Border Height="1" Margin="8,4" Background="{StaticResource ControlStroke}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Style.Resources>
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="HasDropShadow" Value="False" />
+        <Setter Property="MinWidth" Value="210" />
+
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <!-- Margin leaves room for the shadow inside the popup. -->
+                    <Border Margin="0,0,14,14" Padding="4" Background="{StaticResource WindowBackground}"
+                            BorderBrush="{StaticResource ControlStroke}" BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusInner}">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Color="#000000" Opacity="0.4" />
+                        </Border.Effect>
+                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

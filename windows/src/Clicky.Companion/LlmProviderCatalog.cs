@@ -46,6 +46,16 @@ public static class LlmProviderCatalog
         return models.Any(m => m.Model == model) ? model! : models[0].Model;
     }
 
+    /// <summary>
+    /// The quick, cheap model for frequent small calls (a guide's step checks):
+    /// the picked model writes the plan, this one follows it.
+    /// </summary>
+    public static string FastModel(string? provider) => NormalizeProvider(provider) switch
+    {
+        Codex => "gpt-5.4-mini",
+        _ => "haiku",
+    };
+
     public static string DisplayName(string provider, string model) =>
         Models.FirstOrDefault(m => m.Provider == provider && m.Model == model)?.DisplayName ?? model;
 }
