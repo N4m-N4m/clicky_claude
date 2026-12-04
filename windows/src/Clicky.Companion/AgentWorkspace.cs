@@ -27,6 +27,22 @@ public sealed class AgentWorkspace
     public string AgentsDirectory => Path.Combine(Root, ".claude", "agents");
     public string McpConfigPath => Path.Combine(Root, "clicky.mcp.json");
 
+    /// <summary>
+    /// The same servers, with Clicky's set to require an approved plan
+    /// (<c>CLICKY_REQUIRE_PLAN=1</c>): for tasks the user started and is there to approve.
+    /// </summary>
+    public string PlanMcpConfigPath => Path.Combine(Root, "clicky.plan.mcp.json");
+
+    /// <summary>Told to agents whose Clicky server requires a plan before acting.</summary>
+    public const string PlanFirstPrompt = """
+        Before you change anything (act, control, Bash, writing files, an app's MCP tool that changes
+        something), call clicky `plan` once: a one-line summary of the task, the numbered steps you will
+        take in plain words, and its size ("small: a few clicks", "medium: about 10 steps", "large: many
+        files"). Look around first with look, windows and inspect so the plan is concrete. Wait for its
+        answer: when the user doesn't start it, stop and say what you would have done. If the work turns
+        out to need much more than the approved plan, call plan again with the new steps.
+        """;
+
     /// <summary>One Markdown file per finished task, so scheduled results can be read later.</summary>
     public string ResultsDirectory => Path.Combine(Root, "results");
 
@@ -68,8 +84,17 @@ public sealed class AgentWorkspace
             DebugLog.Write($"[AGENT] added Claude desktop MCP servers: {string.Join(", ", desktop.Select(s => s.Name))}");
 
         if (servers.Count == 0) return null;
-        var config = new { mcpServers = servers };
-        File.WriteAllText(McpConfigPath, JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        File.WriteAllText(McpConfigPath, JsonSerializer.Serialize(new { mcpServers = servers }, options), new UTF8Encoding(false));
+        if (servers.TryGetValue("clicky", out var clicky) && clicky is not JsonElement)
+        {
+            var python = _readEnvironment("CLICKY_PYTHON") is { Length: > 0 } py ? py : "python";
+            var planned = new Dictionary<string, object>(servers)
+            {
+                ["clicky"] = new { command = python, args = new[] { McpScriptPath! }, env = new Dictionary<string, string> { ["CLICKY_REQUIRE_PLAN"] = "1" } },
+            };
+            File.WriteAllText(PlanMcpConfigPath, JsonSerializer.Serialize(new { mcpServers = planned }, options), new UTF8Encoding(false));
+        }
         return McpConfigPath;
     }
 
@@ -101,8 +126,9 @@ public sealed class AgentWorkspace
                `inspect` (games, Blender's viewport, canvases).
             Use the open apps to inspect things too: reading a value, a list or a dialog with `inspect` or
             `control read` is cheaper and more exact than a screenshot.
-            Clicky keeps notes on apps it has mapped (how to drive them, what things are called, where they
-            show state) in {new AppProfiles().Root}: when a file there is named after the app, Read it first.
+            Clicky keeps a folder per app in {AppProfiles.DefaultRoot} (overview.md: how to drive it, what
+            things are called, where it shows state; guides.md: what worked and what didn't before; and the
+            user's own notes): when a folder there is named after the app, Read its files first.
             """;
     }
 

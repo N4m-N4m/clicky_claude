@@ -15,9 +15,14 @@
         FontFamily="{StaticResource UiFont}">
     <!-- Same glass card as the island: the guide is Clicky Claude talking, just somewhere else. -->
     <Grid>
-    <ContentControl x:Name="Card" Style="{StaticResource GlassCard}" Padding="20,16,16,14">
+    <ContentControl x:Name="Card" Style="{StaticResource GlassCard}" Padding="20,8,16,14">
         <StackPanel>
-            <Grid>
+            <!-- Grip and header move the card (it is click-through everywhere else). -->
+            <Border x:Name="Grip" AutomationProperties.AutomationId="GuideGrip"
+                    Width="36" Height="4" CornerRadius="2" Margin="0,0,4,8" HorizontalAlignment="Center"
+                    Background="{StaticResource TextTertiary}" Opacity="0.45"
+                    ToolTip="Drag to move" />
+            <Grid x:Name="Header" Background="Transparent" Cursor="SizeAll">
                 <TextBlock x:Name="StepText" AutomationProperties.AutomationId="StepText"
                            FontSize="12" FontWeight="SemiBold"
                            Foreground="{StaticResource Accent}" Text="Guide" />

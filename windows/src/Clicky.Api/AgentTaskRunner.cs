@@ -48,6 +48,9 @@ public sealed class AgentTaskRunner
         "mcp__clicky__windows",
         "mcp__clicky__inspect",
         "mcp__clicky__control",
+        // Shows the agent's plan in Clicky for the user to start; it is the approval itself,
+        // so it must not wait on the permission prompt (which waits on an approved plan).
+        "mcp__clicky__plan",
         "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
     };
 

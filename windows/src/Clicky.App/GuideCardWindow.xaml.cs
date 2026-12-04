@@ -43,6 +43,20 @@ public partial class GuideCardWindow : Window, IReportState
     {
         InitializeComponent();
         GoalText.Text = goal;
+        Grip.Cursor = System.Windows.Input.Cursors.SizeAll;
+        Grip.MouseLeftButtonDown += (_, e) => BeginMove(e);
+        Header.MouseLeftButtonDown += (_, e) => BeginMove(e);
+    }
+
+    /// <summary>Where the user last dragged a card to (DIPs), reused by the next guide in this run.</summary>
+    private static Point? s_userPlace;
+
+    private void BeginMove(System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.ButtonState != System.Windows.Input.MouseButtonState.Pressed) return;
+        try { DragMove(); } catch (InvalidOperationException) { return; }
+        s_userPlace = new Point(Left, Top);
+        e.Handled = true;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -65,7 +79,6 @@ public partial class GuideCardWindow : Window, IReportState
     private bool _passThrough = true;
     private bool _ghosted;
     private Rect _area;
-    private bool _onLeft;
 
     /// <summary>How see-through the card gets while the pointer is over its text.</summary>
     internal const double GhostOpacity = 0.25;
@@ -99,7 +112,7 @@ public partial class GuideCardWindow : Window, IReportState
         if (!IsVisible || PresentationSource.FromVisual(this) is null) return;
         var physical = ClickyWindows.CursorPosition();
         var pointer = PointFromScreen(new Point(physical.X, physical.Y));
-        var controls = new FrameworkElement[] { StopButton, SkipButton, Review }
+        var controls = new FrameworkElement[] { StopButton, SkipButton, Review, Grip, Header }
             .Where(c => c.IsVisible)
             .Select(BoundsOf);
         var typing = Review.IsVisible && Review.IsKeyboardFocusWithin;
@@ -136,25 +149,36 @@ public partial class GuideCardWindow : Window, IReportState
 
     /// <summary>
     /// The step points at <paramref name="physical"/> (desktop pixels): when that is under the
-    /// card, move the card to the other bottom corner so the target stays visible.
+    /// card, move the card to the other half of the screen (top ↔ bottom), keeping its
+    /// left-right place, so the target stays visible.
     /// </summary>
     public void AvoidPoint(Point physical)
     {
         if (PresentationSource.FromVisual(this) is null || _area.Width <= 0) return;
         if (!ShouldDodge(PointFromScreen(physical), BoundsOf(Card))) return;
-        _onLeft = !_onLeft;
-        Left = _onLeft ? _area.Left + 8 : _area.Right - Width - 8;
+        Top = InTopHalf ? _area.Bottom - ActualHeight - EdgeGap : _area.Top + EdgeGap;
     }
 
-    /// <summary>Bottom-right of the monitor under the cursor, clear of menus at the top.</summary>
+    private const double EdgeGap = 8;
+
+    /// <summary>True when the card sits in the upper half of its monitor: it then grows downward.</summary>
+    private bool InTopHalf => _area.Height <= 0 || Top + ActualHeight / 2 < _area.Top + _area.Height / 2;
+
+    /// <summary>Top middle of the monitor under the cursor, or where the user last dragged a card to.</summary>
     public void PlaceOnCursorMonitor()
     {
         _area = ClickyWindows.CursorWorkArea();
-        _onLeft = false;
         UpdateLayout();
-        Left = _area.Right - Width - 8;
-        Top = _area.Bottom - (ActualHeight > 0 ? ActualHeight : 200) - 8;
+        var place = TopMiddle(_area, Width);
+        if (s_userPlace is { } user && _area.Contains(new Point(user.X + Width / 2, user.Y + 20)))
+            place = user; // only when it is on this monitor
+        Left = place.X;
+        Top = place.Y;
     }
+
+    /// <summary>Where a new card goes: centred at the top of the work area. Pure, for tests.</summary>
+    internal static Point TopMiddle(Rect area, double width) =>
+        new(area.Left + Math.Round((area.Width - width) / 2), area.Top + EdgeGap);
 
     public void ShowStep(int number, int total, string instruction, string? detail)
     {
@@ -210,10 +234,12 @@ public partial class GuideCardWindow : Window, IReportState
         KeepInPlace();
     }
 
-    // The card grows upward from the bottom edge as its text changes.
+    // In the top half the card grows downward as its text changes; in the bottom half upward,
+    // so it never runs off the screen edge it sits against.
     private void KeepInPlace()
     {
         if (!IsLoaded) return;
+        if (InTopHalf) { UpdateLayout(); return; }
         var bottom = Top + ActualHeight;
         UpdateLayout();
         Top = bottom - ActualHeight;

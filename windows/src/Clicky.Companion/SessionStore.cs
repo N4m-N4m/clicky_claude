@@ -26,7 +26,8 @@ public enum TurnRating { Good, Bad }
 /// What happened during a turn, kept so a bad rating can be traced to its cause:
 /// the app in front when it started, the steps taken (a guide's instructions, a
 /// task's tool use), how it ended and how long it took. A guide also keeps its
-/// whole plan and goal, so it can be shown in full and replayed.
+/// whole plan and goal, so it can be shown in full and replayed, and what
+/// didn't work along the way (<see cref="Problems"/>).
 /// </summary>
 public sealed record TurnDetails(
     string? App = null,
@@ -34,7 +35,8 @@ public sealed record TurnDetails(
     string? Outcome = null,
     double? Seconds = null,
     IReadOnlyList<string>? Plan = null,
-    string? Goal = null);
+    string? Goal = null,
+    IReadOnlyList<string>? Problems = null);
 
 /// <summary>Where a recorded turn lives, so it can be updated (a guide ending) or reviewed later.</summary>
 public sealed record TurnRef(string SessionId, int Index);

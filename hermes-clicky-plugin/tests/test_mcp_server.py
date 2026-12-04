@@ -224,6 +224,39 @@ class ClickyMcpTests(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertIn("not running", message)
 
+    # -- plan before acting (tasks the user started) --------------------------
+
+    def test_required_plan_blocks_changes_until_started_but_not_looking(self):
+        bridge, user, planner = FakeBridge(), FakeUser(True), FakeUser(True)
+        core = mcp_server.ClickyMcp(bridge, user, ask_plan=planner, require_plan=True)
+
+        self.assertIn("no approved plan", core.act("typeText", text="hi", reason="greet"))
+        self.assertIn("no approved plan", core.control("hwnd:1.0.3", "setValue", "hi"))
+        self.assertEqual("deny", json.loads(core.approve("Bash", {"command": "dir"}))["behavior"])
+        self.assertNotIn("clicky.executeAction", bridge.methods())
+        self.assertEqual(user.asked, [])
+        core.look()  # looking stays open, so the agent can work out the plan
+
+        result = core.plan("Turn the logo into a vector", ["Select the logo", "Trace it", "Fill it with the swatch"],
+                           "small: about 5 clicks")
+        self.assertIn("started", result)
+        self.assertEqual(planner.asked[0][0], "Turn the logo into a vector")
+        self.assertEqual(planner.asked[0][1],
+                         "1. Select the logo\n2. Trace it\n3. Fill it with the swatch\n\nSize: small: about 5 clicks")
+        self.assertIn("done", core.act("typeText", text="hi", reason="greet"))  # each action still asks
+        self.assertEqual(len(user.asked), 1)
+
+    def test_a_plan_the_user_does_not_start_keeps_everything_blocked(self):
+        core = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True), ask_plan=FakeUser(False), require_plan=True)
+        self.assertIn("not started", core.plan("Delete old files", ["Find them", "Delete them"]))
+        self.assertIn("no approved plan", core.act("typeText", text="hi"))
+        self.assertIn("needs a one-line summary", core.plan("", []))
+
+    def test_without_the_requirement_nothing_waits_for_a_plan(self):
+        with mock.patch.dict(os.environ, {"CLICKY_REQUIRE_PLAN": ""}):
+            core = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True))
+        self.assertIn("done", core.act("typeText", text="hi", reason="greet"))
+
 
 if __name__ == "__main__":
     unittest.main()

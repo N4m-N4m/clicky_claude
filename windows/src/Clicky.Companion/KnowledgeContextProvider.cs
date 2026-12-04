@@ -3,9 +3,21 @@ using System.Text;
 
 namespace Clicky.Companion;
 
+/// <summary>
+/// The user's knowledge files, added to the prompts. General notes (anything outside
+/// <c>apps\</c>) go with every question; an app's folder (<c>apps\&lt;app&gt;\</c>) only
+/// with questions asked while that app is in front (<see cref="CurrentApp"/>), and the
+/// other apps are only named, so one app's notes never crowd out another's.
+/// </summary>
 public static class KnowledgeContextProvider
 {
     public const int MaxKnowledgeCharacters = 60000;
+
+    /// <summary>
+    /// The process name of the app the user works in ("Fusion360"), set by the app. Null
+    /// (not set) sends every app's folder, as before folders were scoped.
+    /// </summary>
+    public static Func<string?>? CurrentApp { get; set; }
 
     // CLICKY_KNOWLEDGE_DIR moves it (the test suite sets it): prompts built in tests
     // must not pick up the user's own knowledge files.
@@ -28,14 +40,42 @@ public static class KnowledgeContextProvider
             + knowledge;
     }
 
-    public static string ReadKnowledgeContext()
+    public static string ReadKnowledgeContext() => ReadKnowledgeContext(CurrentApp is { } current ? Safe(current) : null, scoped: CurrentApp is not null);
+
+    private static string? Safe(Func<string?> current)
     {
-        Directory.CreateDirectory(KnowledgeRoot);
+        try { return current() is { Length: > 0 } app ? app : null; }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// The files that go with a question asked while <paramref name="app"/> is in front
+    /// (<paramref name="root"/>: another knowledge folder, for tests).
+    /// </summary>
+    public static string ReadKnowledgeContext(string? app, bool scoped = true, string? root = null)
+    {
+        root ??= KnowledgeRoot;
+        Directory.CreateDirectory(root);
 
         var builder = new StringBuilder();
         var remaining = MaxKnowledgeCharacters;
+        var files = EnumerateKnowledgeFiles(root);
+        var appsRoot = Path.Combine(root, "apps") + Path.DirectorySeparatorChar;
+        var current = app is null ? null : AppProfiles.SafeName(app);
+        var others = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (scoped)
+        {
+            files = files.Where(f =>
+            {
+                if (!f.StartsWith(appsRoot, StringComparison.OrdinalIgnoreCase)) return true;
+                var folder = AppFolderOf(f, appsRoot);
+                if (folder is not null && folder.Equals(current, StringComparison.OrdinalIgnoreCase)) return true;
+                if (folder is not null) others.Add(folder);
+                return false;
+            }).ToList();
+        }
 
-        foreach (var file in EnumerateKnowledgeFiles())
+        foreach (var file in files)
         {
             if (remaining <= 0) break;
 
@@ -52,7 +92,7 @@ public static class KnowledgeContextProvider
             if (string.IsNullOrWhiteSpace(text))
                 continue;
 
-            var relative = Path.GetRelativePath(KnowledgeRoot, file);
+            var relative = Path.GetRelativePath(root, file);
             var header = $"--- {relative} ---{Environment.NewLine}";
             if (header.Length >= remaining)
                 break;
@@ -73,18 +113,38 @@ public static class KnowledgeContextProvider
             }
         }
 
+        if (others.Count > 0 && remaining > 200)
+            builder.AppendLine($"(clicky also keeps notes on: {string.Join(", ", others)}; they are left out because another app is in front)");
+
         return builder.ToString().TrimEnd();
     }
 
-    public static IReadOnlyList<string> EnumerateKnowledgeFiles()
+    /// <summary>"…ppsusion360\overview.md" → "fusion360"; null for a file directly in apps\.</summary>
+    private static string? AppFolderOf(string file, string appsRoot)
     {
-        Directory.CreateDirectory(KnowledgeRoot);
+        var rest = file[appsRoot.Length..];
+        var slash = rest.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
+        return slash <= 0 ? null : rest[..slash];
+    }
 
-        return Directory.EnumerateFiles(KnowledgeRoot, "*.*", SearchOption.AllDirectories)
-            .Where(path =>
-                path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
-                path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase) ||
-                path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+    /// <summary>Markdown and text files in one folder (not below it), by name.</summary>
+    public static IReadOnlyList<string> NotesIn(string folder) =>
+        Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder).Where(IsNote).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList()
+            : Array.Empty<string>();
+
+    private static bool IsNote(string path) =>
+        path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<string> EnumerateKnowledgeFiles(string? root = null)
+    {
+        root ??= KnowledgeRoot;
+        Directory.CreateDirectory(root);
+
+        return Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+            .Where(IsNote)
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }

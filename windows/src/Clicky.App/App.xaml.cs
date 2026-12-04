@@ -93,6 +93,11 @@ public partial class App : Application
         // The island is the app's one surface (pill, card, panel); it lives as long as the app.
         CreateIsland();
 
+        ClickyWindows.ExcludeAllFromCapture();
+        // An app's knowledge folder goes with questions asked while that app is in front.
+        KnowledgeContextProvider.CurrentApp = () => ClickyWindows.WorkingWindow()?.Process;
+        try { new AppProfiles().MigrateLayout(); } catch (System.Exception ex) { DebugLog.Write("[MAP] layout move failed", ex); }
+
         // Right-click any Clicky window to file a report for AI development tools.
         new ReportService(new IssueReportStore(), ReportAppState, ReportRecentTurns,
             (title, path) => _trayIconManager?.ShowNotification("Report saved and copied",
@@ -344,7 +349,8 @@ public partial class App : Application
         _promptBox.ReplayGuideRequested += turn => ReplayGuide(turn);
         _promptBox.DrawRequested += () => StartMarkup(fromPromptBox: true);
         _promptBox.MarksDiscarded += () => _markup?.Clear();
-        _promptBox.TaskSubmitted += text => _agentTasks?.Start(text);
+        // Tasks the user starts show their plan for approval before anything changes.
+        _promptBox.TaskSubmitted += text => _agentTasks?.Start(text, requirePlan: !_nextTaskUnattended);
     }
 
     /// <summary>New chat or a reopened session: Claude's memory and the card follow it.</summary>
@@ -371,6 +377,8 @@ public partial class App : Application
     {
         if (command.Command == ClickyCommandChannel.Confirm)
             return await ConfirmActionAsync(command).ConfigureAwait(false);
+        if (command.Command == ClickyCommandChannel.Plan)
+            return await ConfirmPlanAsync(command).ConfigureAwait(false);
 
         return await Dispatcher.InvokeAsync<string?>(() =>
         {
@@ -385,7 +393,8 @@ public partial class App : Application
                     _promptBox?.SubmitText(command.Text!, command.Speak);
                     return null;
                 case ClickyCommandChannel.Task when !string.IsNullOrWhiteSpace(command.Text):
-                    StartAgentTask(command.Text!, activate: false);
+                    // --task comes from scripts and scheduled runs: nobody may be there to approve a plan.
+                    StartAgentTask(command.Text!, activate: false, attended: false);
                     return null;
                 case ClickyCommandChannel.Mark:
                     StartMarkup(fromPromptBox: false);
@@ -414,6 +423,23 @@ public partial class App : Application
 
         DebugLog.Write($"[CMD] confirm decision={(decision ? "allowed" : "denied")}");
         return decision ? null : "denied by the user";
+    }
+
+    /// <summary>Shows an agent's plan with Start task / Not now; null when the user started it.</summary>
+    private async Task<string?> ConfirmPlanAsync(ClickyCommand command)
+    {
+        if (string.IsNullOrWhiteSpace(command.Text) || string.IsNullOrWhiteSpace(command.Detail))
+            return "a plan needs a summary and its steps";
+
+        var decision = await Dispatcher.InvokeAsync(() =>
+        {
+            var window = ConfirmActionWindow.ForPlan(command.Text!, command.Detail!, TimeSpan.FromMinutes(10));
+            window.Show();
+            return window.Decision;
+        }).Task.Unwrap().ConfigureAwait(false);
+
+        DebugLog.Write($"[CMD] plan decision={(decision ? "started" : "declined")}");
+        return decision ? null : "the user did not start this plan";
     }
 
     // ---- Markup (draw / select on screen) ----
@@ -538,10 +564,18 @@ public partial class App : Application
                     Details = new TurnDetails(app, outcome.Steps,
                         (outcome.Success ? "done" : "not finished") + $", {outcome.Retries} repeated checks",
                         System.Math.Round((System.DateTimeOffset.Now - started).TotalSeconds, 1),
-                        outcome.Plan, goal),
+                        outcome.Plan, goal, outcome.Problems),
                 });
             }
             catch (System.IO.IOException) { }
+            // The app's folder learns how it went, so the next guide there starts from it.
+            // A guide stopped before anything happened teaches nothing.
+            if (window is not null && (outcome.Steps.Count > 0 || outcome.Problems is { Count: > 0 }))
+            {
+                try { (_appMapper?.Profiles ?? new AppProfiles()).AddGuide(window.Process, goal, outcome.Success, outcome.Steps, outcome.Problems, started); }
+                catch (System.Exception ex) when (ex is System.IO.IOException or System.UnauthorizedAccessException)
+                { DebugLog.Write("[GUIDE] could not save the guide to the app's notes", ex); }
+            }
         });
         guide.Reviewed += (rating, feedback) =>
         {
@@ -558,11 +592,19 @@ public partial class App : Application
     }
 
     /// <summary>Starts an agent task and shows its progress in the prompt box.</summary>
-    private void StartAgentTask(string text, bool activate)
+    private void StartAgentTask(string text, bool activate, bool attended = true)
     {
         ShowPromptBox(activate);
-        _promptBox?.SubmitTask(text);
+        _nextTaskUnattended = !attended;
+        try { _promptBox?.SubmitTask(text); }
+        finally { _nextTaskUnattended = false; }
     }
+
+    /// <summary>
+    /// Set around <see cref="IslandWindow.SubmitTask"/> (which raises TaskSubmitted at once) for
+    /// tasks started by scripts or the scheduler: they run without asking for plan approval.
+    /// </summary>
+    private bool _nextTaskUnattended;
 
     private void OnAgentTaskFinished(AgentTaskRecord task)
     {

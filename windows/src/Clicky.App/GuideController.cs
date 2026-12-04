@@ -86,11 +86,13 @@ internal sealed class GuideController : IGuideView, IDisposable
     {
         GuideInput? input = evt switch
         {
-            // Clicks on Clicky's own windows (the card's Skip/Stop) are not steps.
+            // Clicks on Clicky's own windows (the card's Skip/Stop, a report, a menu) are not steps,
+            // and neither are keys typed into them (a report's text, Esc closing Clicky's menu).
             UserInputEvent.MouseClick c when !ClickyWindows.IsOwnWindowAt(new System.Drawing.Point(c.X, c.Y)) =>
-                new GuideInput.Click(new System.Drawing.Point(c.X, c.Y), c.Right),
-            UserInputEvent.KeyCombination k => new GuideInput.Keys(k.Name),
-            UserInputEvent.TypedCharacter => new GuideInput.Typing(),
+                new GuideInput.Click(new System.Drawing.Point(c.X, c.Y), c.Right, Modifiers: c.Modifiers,
+                    From: c.IsDrag ? new System.Drawing.Point(c.FromX!.Value, c.FromY!.Value) : null),
+            UserInputEvent.KeyCombination k when !ClickyWindows.IsOwnWindowInFront() => new GuideInput.Keys(k.Name),
+            UserInputEvent.TypedCharacter when !ClickyWindows.IsOwnWindowInFront() => new GuideInput.Typing(),
             _ => null,
         };
         if (input is GuideInput.Click click)

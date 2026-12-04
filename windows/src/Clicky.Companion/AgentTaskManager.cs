@@ -72,8 +72,12 @@ public sealed class AgentTaskManager : IDisposable
     /// <summary>The task currently shown (the last one started), if any.</summary>
     public AgentTaskRecord? Current => Tasks.LastOrDefault();
 
-    /// <summary>Starts a task. "@agent-name …" picks one of the saved agents.</summary>
-    public AgentTaskRecord Start(string text)
+    /// <summary>
+    /// Starts a task. "@agent-name …" picks one of the saved agents. With
+    /// <paramref name="requirePlan"/> (the user started it and is there), the agent must show
+    /// its plan in Clicky and have it started before it changes anything.
+    /// </summary>
+    public AgentTaskRecord Start(string text, bool requirePlan = false)
     {
         if (!_prepared)
         {
@@ -84,7 +88,8 @@ public sealed class AgentTaskManager : IDisposable
         var (agent, prompt) = _workspace.ParseAgentPrefix(text);
         var task = new AgentTaskRecord(prompt, agent);
         lock (_tasks) _tasks.Add(task);
-        DebugLog.Write($"[AGENT] start id={task.Id} agent={agent ?? "-"} chars={prompt.Length}");
+        var planned = requirePlan && _mcpConfigPath is not null && File.Exists(_workspace.PlanMcpConfigPath);
+        DebugLog.Write($"[AGENT] start id={task.Id} agent={agent ?? "-"} chars={prompt.Length} plan={(planned ? "required" : "no")}");
 
         _onUi(() =>
         {
@@ -99,11 +104,13 @@ public sealed class AgentTaskManager : IDisposable
             WorkingDirectory: _workspace.Root,
             Model: _model(),
             AgentName: agent,
-            McpConfigPath: _mcpConfigPath,
+            McpConfigPath: planned ? _workspace.PlanMcpConfigPath : _mcpConfigPath,
             AllowedTools: AgentTaskRunner.DefaultAllowedTools,
             // The permission prompt is answered by Clicky's own MCP server.
             PermissionPromptTool: _workspace.McpScriptPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool,
-            AppendSystemPrompt: _workspace.SystemPromptAddition());
+            AppendSystemPrompt: planned
+                ? _workspace.SystemPromptAddition() + Environment.NewLine + AgentWorkspace.PlanFirstPrompt
+                : _workspace.SystemPromptAddition());
 
         _ = Task.Run(() => RunAsync(task, launch));
         return task;

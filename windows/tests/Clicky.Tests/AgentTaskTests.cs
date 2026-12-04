@@ -327,6 +327,100 @@ public class AgentTaskTests : IDisposable
     }
 
     [Fact]
+    public void AppProfiles_MovesOldNotesIntoAFolderPerApp_AndReadsTheWholeFolder()
+    {
+        var apps = Path.Combine(_root, "knowledge", "apps");
+        Directory.CreateDirectory(apps);
+        File.WriteAllText(Path.Combine(apps, "fusion360.md"), "# Fusion360\n- browser on the left");
+        var profiles = new AppProfiles(apps);
+
+        Assert.Equal("# Fusion360\n- browser on the left", profiles.Read("Fusion360"));
+        Assert.True(File.Exists(Path.Combine(apps, "fusion360", AppProfiles.OverviewFile)));
+        Assert.False(File.Exists(Path.Combine(apps, "fusion360.md")));
+
+        File.WriteAllText(Path.Combine(apps, "fusion360", "my-shortcuts.md"), "- S opens the toolbox");
+        var all = profiles.ReadAll("Fusion360")!;
+        Assert.StartsWith("# Fusion360", all); // the overview leads
+        Assert.Contains("--- my-shortcuts.md ---", all);
+        Assert.Contains("S opens the toolbox", all);
+    }
+
+    [Fact]
+    public void AppProfiles_RemembersHowGuidesWent_KeepingTheNewest()
+    {
+        var profiles = new AppProfiles(Path.Combine(_root, "apps"));
+        var when = new DateTimeOffset(2026, 12, 3, 23, 34, 0, TimeSpan.Zero);
+        profiles.AddGuide("Fusion360", "copy bodies to Salt_v5", false, new[] { "press Ctrl+C" },
+            new[] { "step \"press Ctrl+V\": the user pressed Ctrl+V, and it wasn't done" }, when);
+
+        var text = profiles.ReadAll("Fusion360")!;
+        Assert.Contains("## copy bodies to Salt_v5 (2026-12-03, not finished)", text);
+        Assert.Contains("what didn't work:", text);
+        Assert.Contains("- press Ctrl+C", text);
+
+        for (var i = 0; i < AppProfiles.GuidesKept + 5; i++)
+            profiles.AddGuide("Fusion360", $"goal {i}", true, new[] { "step" }, null, when);
+        var guides = File.ReadAllText(Path.Combine(profiles.FolderFor("Fusion360"), AppProfiles.GuidesFile));
+        Assert.Equal(AppProfiles.GuidesKept, guides.Split("## ").Length - 1);
+        Assert.DoesNotContain("copy bodies", guides); // the oldest went
+        Assert.Contains($"goal {AppProfiles.GuidesKept + 4}", guides);
+    }
+
+    [Fact]
+    public void Knowledge_SendsGeneralNotesAlways_AndOnlyTheAppInFrontsFolder()
+    {
+        var root = Path.Combine(_root, "knowledge");
+        Directory.CreateDirectory(Path.Combine(root, "apps", "fusion360"));
+        Directory.CreateDirectory(Path.Combine(root, "apps", "photoshop"));
+        File.WriteAllText(Path.Combine(root, "course.md"), "general course notes");
+        File.WriteAllText(Path.Combine(root, "apps", "fusion360", "overview.md"), "fusion notes");
+        File.WriteAllText(Path.Combine(root, "apps", "photoshop", "overview.md"), "photoshop notes");
+
+        var inFusion = KnowledgeContextProvider.ReadKnowledgeContext("Fusion360", root: root);
+        Assert.Contains("general course notes", inFusion);
+        Assert.Contains("fusion notes", inFusion);
+        Assert.DoesNotContain("photoshop notes", inFusion);
+        Assert.Contains("clicky also keeps notes on: photoshop", inFusion);
+
+        var elsewhere = KnowledgeContextProvider.ReadKnowledgeContext("notepad", root: root);
+        Assert.Contains("general course notes", elsewhere);
+        Assert.DoesNotContain("fusion notes", elsewhere);
+
+        var unscoped = KnowledgeContextProvider.ReadKnowledgeContext(null, scoped: false, root: root);
+        Assert.Contains("photoshop notes", unscoped);
+    }
+
+    [Fact]
+    public async Task Manager_TasksTheUserStarted_MustShowTheirPlanFirst_ScheduledOnesDoNot()
+    {
+        var script = Path.Combine(_root, "clicky_mcp.py");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(script, "");
+        var launches = new List<AgentTaskLaunch>();
+        var runner = new AgentTaskRunner(l => { lock (launches) launches.Add(l); return new ScriptedProcess(RecordedRun); });
+        var workspace = new AgentWorkspace(Path.Combine(_root, "agent"), name => name == "CLICKY_MCP_SCRIPT" ? script : null, searchFrom: _root);
+        using var manager = new AgentTaskManager(runner, workspace, new CompanionViewModel(), a => a(), () => "sonnet");
+        var finished = new List<AgentTaskRecord>();
+        var both = new TaskCompletionSource();
+        manager.TaskFinished += t => { lock (finished) { finished.Add(t); if (finished.Count == 2) both.TrySetResult(); } };
+
+        manager.Start("turn the logo into a vector", requirePlan: true);
+        manager.Start("daily brief");
+        await both.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var planned = launches.Single(l => l.Prompt == "turn the logo into a vector");
+        var scheduled = launches.Single(l => l.Prompt == "daily brief");
+        Assert.Equal(workspace.PlanMcpConfigPath, planned.McpConfigPath);
+        Assert.Contains("call clicky `plan` once", planned.AppendSystemPrompt);
+        Assert.Equal(workspace.McpConfigPath, scheduled.McpConfigPath);
+        Assert.DoesNotContain("call clicky `plan`", scheduled.AppendSystemPrompt);
+
+        using var config = JsonDocument.Parse(File.ReadAllText(workspace.PlanMcpConfigPath));
+        Assert.Equal("1", config.RootElement.GetProperty("mcpServers").GetProperty("clicky").GetProperty("env").GetProperty("CLICKY_REQUIRE_PLAN").GetString());
+        Assert.Contains("mcp__clicky__plan", AgentTaskRunner.DefaultAllowedTools); // never behind the gated permission prompt
+    }
+
+    [Fact]
     public void AgentsAreToldWhereAppNotesLive()
     {
         var workspace = new AgentWorkspace(_root, _ => null, searchFrom: _root);

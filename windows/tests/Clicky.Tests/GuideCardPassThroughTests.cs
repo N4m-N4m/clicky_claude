@@ -30,4 +30,9 @@ public class GuideCardPassThroughTests
     [InlineData(200, 400, false)]
     public void ShouldDodge_WhenTheTargetIsUnderOrNextToTheCard(double x, double y, bool dodge) =>
         Assert.Equal(dodge, GuideCardWindow.ShouldDodge(new Point(x, y), Card));
+
+    [Fact]
+    public void ANewCard_SitsTopMiddle_OfTheMonitorsWorkArea() =>
+        // A second monitor right of a 1920-wide one: centred on it, just under its top edge.
+        Assert.Equal(new Point(1920 + (2560 - 404) / 2, 8), GuideCardWindow.TopMiddle(new Rect(1920, 0, 2560, 1400), 404));
 }

@@ -35,6 +35,12 @@ public sealed class ClickyCommandChannel : IDisposable
     /// </summary>
     public const string Confirm = "confirm";
 
+    /// <summary>
+    /// Ask the user to approve an agent's plan before it changes anything (Text = the task in
+    /// one line, Detail = the numbered steps, one per line, and its size). Ok only on Start.
+    /// </summary>
+    public const string Plan = "plan";
+
     /// <summary>Start drawing on / selecting parts of the screen.</summary>
     public const string Mark = "mark";
 

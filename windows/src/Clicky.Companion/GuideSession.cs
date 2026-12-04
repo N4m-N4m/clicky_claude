@@ -32,8 +32,11 @@ public abstract record GuideInput
     /// <summary>
     /// A mouse click at a physical desktop point. <paramref name="Target"/> names what was
     /// under it, read from the app through UI Automation ("'OK' button"), when it could be.
+    /// <paramref name="Modifiers"/> names keys held during it ("Ctrl"); <paramref name="From"/>
+    /// is where the button went down when it was a drag.
     /// </summary>
-    public sealed record Click(Point Position, bool Right, string? Target = null) : GuideInput;
+    public sealed record Click(Point Position, bool Right, string? Target = null, string? Modifiers = null,
+        Point? From = null) : GuideInput;
 
     /// <summary>A shortcut or navigation key, e.g. "Ctrl+S", "Enter".</summary>
     public sealed record Keys(string Combination) : GuideInput;
@@ -57,7 +60,7 @@ public abstract record GuideInput
 /// one marked), how often a step had to be checked again, and the whole plan as it stood.
 /// </summary>
 public sealed record GuideOutcome(string Message, bool Success, IReadOnlyList<string> Steps, int Retries,
-    IReadOnlyList<string>? Plan = null);
+    IReadOnlyList<string>? Plan = null, IReadOnlyList<string>? Problems = null);
 
 /// <summary>What a guide session shows and does on screen.</summary>
 public interface IGuideView
@@ -106,6 +109,12 @@ public static class GuideProtocol
           shows now, and add a step that gets the user back on course when needed.
         - when the user failed a step several times, split it into smaller moves or say exactly where
           the control is.
+        - "what has not worked so far" lists moves already tried that didn't get the result. the user
+          did them; the route is wrong. never plan those moves again in the same way: take another
+          route (the menu command instead of the shortcut, another tool or panel, a different order),
+          or first add a step that finds out what blocks it (a selection, focus, a mode, a dialog the
+          app needs answered). when no other route is left, answer status "stuck" and say in message
+          what isn't working and what the user could check.
         - point is the target of the first step in your list, in that screenshot's pixel coordinates
           (origin top left; the image labels give the size and screen number). null when there is
           nothing to point at (for example "type your name").
@@ -138,13 +147,19 @@ public static class GuideProtocol
           number). null when there is nothing to point at or it isn't visible.
         - detail: when the user tried the step and missed, half a sentence of help; otherwise empty.
         - read state from headers, highlighted buttons, selection outlines, open menus and the status bar.
+        - some steps leave nothing to see: copying, a ctrl+click or alt+click that sets a source or
+          anchor point, hovering, a key that only arms a tool. when "what just happened" or the recent
+          actions show the user did exactly the input that step asks for (the right keys held, the right
+          place), count it as done.
+        - when a step the user tried still isn't done, detail says what on screen shows it isn't (e.g.
+          "the layers list still shows one body"), so the next move can be different.
         - app state lines and the names of clicked controls come from the app itself through ui
           automation: trust them for window titles, open dialogs and menus, the focused control and what
           was clicked; use the screenshot for everything else. recent actions show the path so far.
         """;
 
     public static string BuildPlanText(string goal, IReadOnlyList<string> completed, string? currentStep,
-        string trigger, string? problem, GuideContext? context = null)
+        string trigger, string? problem, GuideContext? context = null, IReadOnlyList<string>? notWorked = null)
     {
         var sb = new StringBuilder();
         sb.Append("task: ").AppendLine(goal);
@@ -158,6 +173,11 @@ public static class GuideProtocol
         {
             sb.Append("revise the plan. what went wrong: ").AppendLine(problem);
             if (currentStep is not null) sb.Append("the step the user was on: ").AppendLine(currentStep);
+        }
+        if (notWorked is { Count: > 0 })
+        {
+            sb.AppendLine("what has not worked so far (oldest first; don't plan these moves again):");
+            foreach (var item in notWorked) sb.Append("- ").AppendLine(item);
         }
         AppendContext(sb, context);
         sb.Append("what just happened: ").AppendLine(trigger);
@@ -264,15 +284,25 @@ public static class GuideProtocol
     /// <summary>Plain description of an input for the model (no typed characters).</summary>
     public static string DescribeInput(GuideInput input, IReadOnlyList<CapturedScreen> screens) => input switch
     {
+        GuideInput.Click { From: { } from } c => $"the user {Held(c)}{(c.Right ? "right-" : "")}dragged" +
+            $"{Where(from, screens, " from")}{Where(c.Position, screens, " to")}{(c.Target is { Length: > 0 } t ? ", ending on " + t : "")}",
         GuideInput.Click c when MarkupContext.ToScreenshotPixels(c.Position, screens) is { } at =>
-            $"the user {(c.Right ? "right-" : "")}clicked{On(c)} at x={at.Pixel.X}, y={at.Pixel.Y} on screen {at.ScreenNumber}",
-        GuideInput.Click c => $"the user {(c.Right ? "right-" : "")}clicked{On(c)}",
+            $"the user {Held(c)}{(c.Right ? "right-" : "")}clicked{On(c)} at x={at.Pixel.X}, y={at.Pixel.Y} on screen {at.ScreenNumber}",
+        GuideInput.Click c => $"the user {Held(c)}{(c.Right ? "right-" : "")}clicked{On(c)}",
         GuideInput.Keys k => $"the user pressed {k.Combination}",
         GuideInput.Typing => "the user typed some text",
         _ => "the user did something",
     };
 
     private static string On(GuideInput.Click c) => c.Target is { Length: > 0 } t ? " " + t : "";
+
+    /// <summary>"held Ctrl and " for a modified click, so the checker can tell a Ctrl+click from a click.</summary>
+    private static string Held(GuideInput.Click c) => c.Modifiers is { Length: > 0 } m ? $"held {m} and " : "";
+
+    private static string Where(Point position, IReadOnlyList<CapturedScreen> screens, string preposition) =>
+        MarkupContext.ToScreenshotPixels(position, screens) is { } at
+            ? $"{preposition} x={at.Pixel.X}, y={at.Pixel.Y} on screen {at.ScreenNumber}"
+            : "";
 }
 
 /// <summary>
@@ -305,6 +335,9 @@ public sealed class GuideSession : IDisposable
     /// <summary>How many of the user's last actions the models see.</summary>
     public const int HistoryLength = 8;
 
+    /// <summary>How many things that didn't work the planner sees (the newest).</summary>
+    public const int ProblemsLength = 10;
+
     private const string StartTrigger = "the guide just started; plan it";
     private const string ReplayTrigger = "the guide just started again from an earlier plan: check where the user is and point at the step to do now";
     private const string SkipTrigger = "the user skipped a step and wants the next one; point at the step to do now";
@@ -318,6 +351,8 @@ public sealed class GuideSession : IDisposable
     private readonly Func<CancellationToken, Task<string?>>? _appState;
     private readonly Func<Action<string>, CancellationToken, Task<string?>>? _learnApp;
     private readonly List<string> _history = new();
+    private readonly List<string> _problems = new();
+    private string? _lastSeen;
     private string? _appNotes;
     private bool _learned;
     private int _replansWithoutProgress;
@@ -385,12 +420,19 @@ public sealed class GuideSession : IDisposable
     /// <summary>Times a step was checked and found not done yet: a high count means the guide was unclear.</summary>
     public int Retries { get; private set; }
 
+    /// <summary>
+    /// What didn't work, oldest first: each step the user tried without getting it done (with
+    /// what the checker saw) and each reason the plan was rewritten. The planner gets these so
+    /// a rewrite takes another route instead of the same moves again.
+    /// </summary>
+    public IReadOnlyList<string> Problems => _problems.ToList();
+
     /// <summary>The result once finished; null while the guide runs.</summary>
     public GuideOutcome? Outcome => FinishMessage is null ? null : new GuideOutcome(FinishMessage, Succeeded == true,
         CurrentStep is not null && Succeeded != true
             ? CompletedSteps.Append(CurrentStep + " (not finished)").ToList()
             : CompletedSteps,
-        Retries, Plan);
+        Retries, Plan, _problems.Count > 0 ? Problems : null);
 
     /// <summary>Raised when the plan is written or revised (off the UI thread).</summary>
     public event Action<IReadOnlyList<string>>? PlanChanged;
@@ -520,6 +562,25 @@ public sealed class GuideSession : IDisposable
         }
     }
 
+    /// <summary>Keeps the newest <see cref="ProblemsLength"/> things that didn't work, without repeats in a row.</summary>
+    private void NoteProblem(string problem)
+    {
+        lock (_problems)
+        {
+            if (_problems.Count > 0 && _problems[^1] == problem) return;
+            _problems.Add(problem);
+            if (_problems.Count > ProblemsLength) _problems.RemoveAt(0);
+        }
+    }
+
+    /// <summary>When the guide gives up: which step, and what was seen going wrong, so the user knows where it broke.</summary>
+    internal string GiveUpMessage()
+    {
+        var step = CurrentStep is { } s ? $"step {StepNumber}, “{s.TrimEnd('.')}”" : "this guide";
+        var seen = _lastSeen is { } last ? " What I see: " + last.TrimEnd('.') + "." : "";
+        return $"I'm stuck on {step}: several ways didn't get it done.{seen} Ask me about that part, or tell me what's different on your screen.";
+    }
+
     private void Remember(string action)
     {
         _history.Add(action);
@@ -562,15 +623,16 @@ public sealed class GuideSession : IDisposable
         {
             Replans++;
             _replansWithoutProgress++;
+            NoteProblem(CurrentStep is { } step ? $"step \"{step}\": {problem}" : problem);
         }
         if (_replansWithoutProgress > MaxReplansWithoutProgress || Replans > MaxReplans)
         {
-            Finish("I keep losing track of this one, so I stopped the guide. Try asking about the part that's stuck.", success: false);
+            Finish(GiveUpMessage(), success: false);
             return;
         }
 
         var completed = CompletedSteps;
-        var text = GuideProtocol.BuildPlanText(_goal, completed, CurrentStep, what, problem, context);
+        var text = GuideProtocol.BuildPlanText(_goal, completed, CurrentStep, what, problem, context, _problems);
         var answer = await AskAsync(_planner, screens, GuideProtocol.PlannerPrompt, text).ConfigureAwait(false);
         var plan = GuideProtocol.ParsePlan(answer);
         if (plan is null)
@@ -629,6 +691,7 @@ public sealed class GuideSession : IDisposable
 
         if (!check.OnTrack)
         {
+            if (check.Note is { } note) _lastSeen = note;
             _view.ShowStatus("Rethinking…");
             await PlanAsync(screens, what, check.Note ?? "the screen no longer matches the plan", context).ConfigureAwait(false);
             return;
@@ -638,6 +701,9 @@ public sealed class GuideSession : IDisposable
         if (missed)
         {
             Retries++;
+            NoteProblem($"step \"{_plan[_index].Instruction}\": {what}, and it wasn't done" +
+                (check.Detail is { } seen ? $"; on screen: {seen}" : ""));
+            if (check.Detail is { } hint) _lastSeen = hint;
             if (++_stepMisses >= RetriesBeforeReplan)
             {
                 _view.ShowStatus("Rethinking…");

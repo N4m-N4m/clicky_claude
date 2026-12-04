@@ -4,22 +4,46 @@ using Clicky.Api;
 namespace Clicky.Companion;
 
 /// <summary>
-/// Clicky's notes about each app, one Markdown file per app under
-/// <c>%APPDATA%\Clicky\knowledge\apps</c>: part of the knowledge every prompt reads,
-/// and what a guide's planner is given before it plans.
+/// Clicky's knowledge about each app, one folder per app under
+/// <c>%APPDATA%\Clicky\knowledge\apps\&lt;app&gt;</c>: <c>overview.md</c> (the map
+/// <see cref="AppMapper"/> writes), <c>guides.md</c> (what worked and what didn't in
+/// earlier guides) and any notes the user adds. Questions asked while the app is in
+/// front read the whole folder; a guide's planner gets it before it plans. Older
+/// single files (<c>apps\&lt;app&gt;.md</c>) are moved into their folder on first use.
 /// </summary>
 public sealed class AppProfiles
 {
-    public AppProfiles(string? root = null) => Root = root ?? Path.Combine(KnowledgeContextProvider.KnowledgeRoot, "apps");
+    public const string OverviewFile = "overview.md";
+    public const string GuidesFile = "guides.md";
+
+    /// <summary>Guides kept per app in <see cref="GuidesFile"/> (the newest).</summary>
+    public const int GuidesKept = 20;
+
+    private bool _migrated;
+
+    public AppProfiles(string? root = null) => Root = root ?? DefaultRoot;
+
+    public static string DefaultRoot => Path.Combine(KnowledgeContextProvider.KnowledgeRoot, "apps");
 
     public string Root { get; }
 
-    public string PathFor(string app)
+    /// <summary>"Fusion360" → "fusion360": the folder name for an app's process name.</summary>
+    public static string SafeName(string app)
     {
         var safe = string.Concat(app.Trim().ToLowerInvariant().Where(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.'));
-        return Path.Combine(Root, (safe.Length == 0 ? "app" : safe) + ".md");
+        return safe.Length == 0 ? "app" : safe;
     }
 
+    public string FolderFor(string app)
+    {
+        Migrate();
+        return Path.Combine(Root, SafeName(app));
+    }
+
+    /// <summary>The app's overview (the mapper's notes).</summary>
+    public string PathFor(string app) => Path.Combine(FolderFor(app), OverviewFile);
+
+    /// <summary>The overview alone; null when the app hasn't been mapped.</summary>
     public string? Read(string app)
     {
         var path = PathFor(app);
@@ -27,12 +51,108 @@ public sealed class AppProfiles
         catch (IOException) { return null; }
     }
 
+    /// <summary>
+    /// Everything Clicky knows about the app: the overview first, then the folder's other
+    /// notes, each under its file name. Null when the folder holds nothing.
+    /// </summary>
+    public string? ReadAll(string app)
+    {
+        var folder = FolderFor(app);
+        if (!Directory.Exists(folder)) return null;
+        var sb = new System.Text.StringBuilder();
+        if (Read(app)?.Trim() is { Length: > 0 } overview) sb.AppendLine(overview);
+        foreach (var file in KnowledgeContextProvider.NotesIn(folder))
+        {
+            if (Path.GetFileName(file).Equals(OverviewFile, StringComparison.OrdinalIgnoreCase)) continue;
+            string text;
+            try { text = File.ReadAllText(file).Trim(); } catch (IOException) { continue; }
+            if (text.Length == 0) continue;
+            if (sb.Length > 0) sb.AppendLine();
+            sb.Append("--- ").Append(Path.GetFileName(file)).AppendLine(" ---").AppendLine(text);
+        }
+        var all = sb.ToString().Trim();
+        return all.Length == 0 ? null : all;
+    }
+
     public void Save(string app, string markdown)
     {
-        Directory.CreateDirectory(Root);
         var path = PathFor(app);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path + ".tmp", markdown.Trim() + Environment.NewLine);
         File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    /// <summary>
+    /// Adds how a guide went to the app's <see cref="GuidesFile"/>: the goal, whether it got
+    /// done, the steps that worked and what didn't. The next guide in the app reads it, so a
+    /// route that failed isn't offered first again. Keeps the newest <see cref="GuidesKept"/>.
+    /// </summary>
+    public void AddGuide(string app, string goal, bool success, IReadOnlyList<string> steps,
+        IReadOnlyList<string>? problems, DateTimeOffset when)
+    {
+        var entry = new System.Text.StringBuilder();
+        entry.Append("## ").Append(Clip(goal, 160)).Append(" (").Append(when.ToString("yyyy-MM-dd"))
+            .Append(success ? ", done" : ", not finished").AppendLine(")");
+        if (steps.Count > 0)
+        {
+            entry.AppendLine(success ? "steps that worked:" : "steps the user got through:");
+            foreach (var step in steps.Take(25)) entry.Append("- ").AppendLine(Clip(step, 200));
+        }
+        if (problems is { Count: > 0 })
+        {
+            entry.AppendLine("what didn't work:");
+            foreach (var problem in problems) entry.Append("- ").AppendLine(Clip(problem, 300));
+        }
+
+        var path = Path.Combine(FolderFor(app), GuidesFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var header = $"# Guides in {app}{Environment.NewLine}{Environment.NewLine}" +
+                     $"How earlier guides went, newest last. Written by Clicky.{Environment.NewLine}";
+        var entries = new List<string>();
+        if (File.Exists(path))
+        {
+            var old = File.ReadAllText(path);
+            var first = old.IndexOf("\n## ", StringComparison.Ordinal);
+            if (first >= 0)
+                entries.AddRange(old[(first + 1)..].Split("\n## ").Select(e => (e.StartsWith("## ") ? e : "## " + e).TrimEnd()));
+        }
+        entries.Add(entry.ToString().TrimEnd());
+        var kept = entries.Skip(Math.Max(0, entries.Count - GuidesKept));
+        File.WriteAllText(path + ".tmp", header + Environment.NewLine + string.Join(Environment.NewLine + Environment.NewLine, kept) + Environment.NewLine);
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    private static string Clip(string text, int max)
+    {
+        var line = text.ReplaceLineEndings(" ").Trim();
+        return line.Length <= max ? line : line[..(max - 1)] + "…";
+    }
+
+    /// <summary>Moves notes from the old one-file-per-app layout into their folders (once per instance).</summary>
+    private void Migrate()
+    {
+        if (_migrated) return;
+        _migrated = true;
+        MigrateLayout();
+    }
+
+    /// <summary>Moves <c>apps\&lt;app&gt;.md</c> files into <c>apps\&lt;app&gt;\overview.md</c>. Safe to call any time.</summary>
+    public void MigrateLayout()
+    {
+        if (!Directory.Exists(Root)) return;
+        foreach (var file in Directory.EnumerateFiles(Root, "*.md").ToList())
+        {
+            try
+            {
+                var folder = Path.Combine(Root, Path.GetFileNameWithoutExtension(file));
+                Directory.CreateDirectory(folder);
+                var target = Path.Combine(folder, OverviewFile);
+                if (File.Exists(target)) continue; // never overwrite a newer map
+                File.Move(file, target);
+                DebugLog.Write($"[MAP] moved {Path.GetFileName(file)} into its app folder");
+            }
+            catch (IOException ex) { DebugLog.Write("[MAP] could not move app notes", ex); }
+        }
     }
 }
 
@@ -101,7 +221,7 @@ public sealed class AppMapper
     public async Task<string?> NotesForAsync(string app, string windowTitle, Action<string> status, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(app) || app == "?") return null;
-        if (_profiles.Read(app)?.Trim() is { Length: > 0 } known) return known;
+        if (_profiles.Read(app)?.Trim() is { Length: > 0 }) return _profiles.ReadAll(app);
         lock (_failedThisRun) if (_failedThisRun.Contains(app)) return null;
 
         status($"Getting to know {app} first: once per app, before its first guide");
@@ -138,7 +258,7 @@ public sealed class AppMapper
             notes = notes[start..].Trim();
             _profiles.Save(app, notes);
             DebugLog.Write($"[MAP] saved app={app} chars={notes.Length} seconds={finished.Duration.TotalSeconds:0}");
-            return notes;
+            return _profiles.ReadAll(app) ?? notes; // with any notes already in the folder
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

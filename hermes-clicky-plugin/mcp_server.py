@@ -10,6 +10,7 @@ Tools:
   windows   list the open app windows
   inspect   read an app window's controls through UI Automation (background)
   control   press / fill / toggle / select a control without the mouse or keyboard
+  plan      show the task's numbered steps in Clicky; the user starts it or not
   approve   permission-prompt tool for Claude Code (--permission-prompt-tool)
 
 Safety is enforced here, not left to the model:
@@ -17,7 +18,10 @@ Safety is enforced here, not left to the model:
     default confirmBeforeAction) and the keyword safety policy;
   * "block" never executes (credentials, payments, purchases, destructive);
   * "requireConfirmation" asks the user in the running Clicky app (Allow/Deny
-    window). If Clicky is not running, the action is denied.
+    window). If Clicky is not running, the action is denied;
+  * with CLICKY_REQUIRE_PLAN=1 (tasks the user started in Clicky), nothing that
+    changes anything (act, control, any permission prompt) runs until the user
+    started a plan shown with the plan tool. Looking and reading stay open.
 """
 
 from __future__ import annotations
@@ -51,14 +55,15 @@ def pipe_name() -> str:
     return r"\\.\pipe\ClickyCommands-" + os.environ.get("USERNAME", "")
 
 
-def ask_user_via_clicky(action: str, detail: str, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
-    """Shows Clicky's Allow/Deny window. Returns (allowed, message)."""
-    request = json.dumps({"command": "confirm", "text": action, "detail": detail}) + "\n"
+def _send_to_clicky(request: dict[str, Any], pipe: str | None, retries: int,
+                    allowed: str, denied: str, not_running: str) -> tuple[bool, str]:
+    """One command over Clicky's pipe; (ok, message). Retries while every pipe instance is busy."""
+    line = json.dumps(request) + "\n"
     last_error = ""
     for _ in range(retries):
         try:
             with open(pipe or pipe_name(), "r+b", buffering=0) as handle:
-                handle.write(request.encode("utf-8"))
+                handle.write(line.encode("utf-8"))
                 reply = b""
                 while not reply.endswith(b"\n"):
                     chunk = handle.read(4096)
@@ -67,14 +72,45 @@ def ask_user_via_clicky(action: str, detail: str, *, pipe: str | None = None, re
                     reply += chunk
             data = json.loads(reply.decode("utf-8") or "{}")
             if data.get("ok"):
-                return True, "allowed by the user"
-            return False, str(data.get("error") or "denied by the user")
+                return True, allowed
+            return False, str(data.get("error") or denied)
         except FileNotFoundError:
-            return False, "Clicky is not running, so nobody can approve this action"
+            return False, not_running
         except OSError as exc:  # all pipe instances busy: wait and retry
             last_error = str(exc)
             time.sleep(0.2)
     return False, f"could not reach Clicky: {last_error}"
+
+
+def ask_user_via_clicky(action: str, detail: str, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
+    """Shows Clicky's Allow/Deny window. Returns (allowed, message)."""
+    return _send_to_clicky({"command": "confirm", "text": action, "detail": detail}, pipe, retries,
+                           "allowed by the user", "denied by the user",
+                           "Clicky is not running, so nobody can approve this action")
+
+
+def ask_plan_via_clicky(summary: str, steps: str, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
+    """Shows the plan in Clicky (Start task / Not now). Returns (started, message)."""
+    return _send_to_clicky({"command": "plan", "text": summary, "detail": steps}, pipe, retries,
+                           "started by the user", "the user did not start this plan",
+                           "Clicky is not running, so nobody can start this plan")
+
+
+PLAN_REQUIRED = ("not done: no approved plan yet. first call plan with a one-line summary, the numbered "
+                 "steps and the task's size, and wait for the user to start it.")
+
+
+def plan_required() -> bool:
+    return os.environ.get("CLICKY_REQUIRE_PLAN") == "1"
+
+
+def format_plan(steps: list[str], size: str) -> str:
+    """"1. …\n2. …\n\nSize: …" as the user reads it in Clicky."""
+    lines = [f"{i}. {s.strip()}" for i, s in enumerate((s for s in steps if s and s.strip()), start=1)]
+    text = "\n".join(lines)
+    if size.strip():
+        text += f"\n\nSize: {size.strip()}"
+    return text
 
 
 def _gate(proposal: dict[str, Any]) -> tuple[str, str]:
@@ -162,9 +198,13 @@ def _format_element(element_id: str, e: dict[str, Any]) -> str:
 class ClickyMcp:
     """The tool logic, independent of the MCP transport so it can be tested."""
 
-    def __init__(self, bridge_call: BridgeCall | None = None, ask_user: AskUser | None = None):
+    def __init__(self, bridge_call: BridgeCall | None = None, ask_user: AskUser | None = None,
+                 ask_plan: AskUser | None = None, require_plan: bool | None = None):
         self._bridge = bridge_call or _default_bridge_call
         self._ask_user = ask_user or ask_user_via_clicky
+        self._ask_plan = ask_plan or ask_plan_via_clicky
+        self._require_plan = plan_required() if require_plan is None else require_plan
+        self._plan_started = False
         # element id -> (name, control type) from the last inspect, so control
         # refuses to act when the window changed under that id.
         self._seen: dict[str, tuple[str, str]] = {}
@@ -217,12 +257,31 @@ class ClickyMcp:
             return "could not point: " + json.dumps(result.get("error") or result.get("status"))
         return f"pointed at {label or 'the spot'} (desktop {result['physical']['x']},{result['physical']['y']})"
 
+    # -- plan -------------------------------------------------------------
+
+    def plan(self, summary: str, steps: list[str], size: str = "") -> str:
+        """Shows the plan in Clicky; once started, changing tools may run."""
+        steps = [s for s in (steps or []) if s and s.strip()]
+        if not summary.strip() or not steps:
+            return "a plan needs a one-line summary and at least one step"
+        started, message = self._ask_plan(summary.strip(), format_plan(steps, size))
+        if not started:
+            return (f"not started: {message}. do not change anything; finish by telling the user what "
+                    "you would have done and that they can ask again.")
+        self._plan_started = True
+        return "started: the user approved this plan. do the steps; each action may still ask to be allowed."
+
+    def _needs_plan(self) -> bool:
+        return self._require_plan and not self._plan_started
+
     # -- act --------------------------------------------------------------
 
     def act(self, action_type: str, *, target: str = "", text: str = "", keys: list[str] | None = None,
             url: str = "", x: int | None = None, y: int | None = None, screen: int = 1, reason: str = "") -> str:
         if action_type not in ACTION_TYPES:
             return f"unsupported action {action_type!r}; use one of {', '.join(ACTION_TYPES)}"
+        if self._needs_plan():
+            return PLAN_REQUIRED
 
         args: dict[str, Any] = {"actionType": action_type, "target": target, "reason": reason,
                                 "proposalId": f"clicky-mcp-{uuid.uuid4().hex[:12]}"}
@@ -313,6 +372,8 @@ class ClickyMcp:
         if action == "setValue":
             params["value"] = value
 
+        if action != "read" and self._needs_plan():
+            return PLAN_REQUIRED
         if action != "read":
             label = f"{control_type} “{name}”".strip() if name or control_type else element
             proposal = {"id": f"clicky-uia-{uuid.uuid4().hex[:12]}", "actionType": UIA_GATE_ACTION[action],
@@ -346,6 +407,8 @@ class ClickyMcp:
 
     def approve(self, tool_name: str, tool_input: dict[str, Any]) -> str:
         """Claude Code --permission-prompt-tool contract: returns the decision JSON as text."""
+        if self._needs_plan():
+            return json.dumps({"behavior": "deny", "message": PLAN_REQUIRED})
         summary = summarize_tool_use(tool_name, tool_input)
         allowed, message = self._ask_user(summary, f"Claude wants to use {tool_name}")
         if allowed:
@@ -431,6 +494,14 @@ def build_server(core: ClickyMcp | None = None):
         Actions follow the same Allow/Deny and safety rules as act; password fields are
         never filled. Inspect again after acting to see the new state."""
         return core.control(element, action, value, reason)
+
+    @server.tool()
+    def plan(summary: str, steps: list[str], size: str = "") -> str:
+        """Show the user your plan before changing anything: summary = the task in one line,
+        steps = what you will do, in order, in plain words, size = how big it is ("small: a few
+        clicks", "large: edits 12 files"). The user starts it or not in Clicky. Until a plan is
+        started, act, control and other changing tools are refused when Clicky requires a plan."""
+        return core.plan(summary, steps, size)
 
     @server.tool()
     def approve(tool_name: str, input: dict, tool_use_id: str = "") -> str:

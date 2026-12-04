@@ -6,8 +6,20 @@ namespace Clicky.Hotkey;
 /// <summary>What the user did, as reported by <see cref="UserInputWatcher"/>.</summary>
 public abstract record UserInputEvent
 {
-    /// <summary>A mouse button was released at a physical desktop point.</summary>
-    public sealed record MouseClick(int X, int Y, bool Right) : UserInputEvent;
+    /// <summary>
+    /// A mouse button was released at a physical desktop point. <paramref name="Modifiers"/>
+    /// names the keys held ("Ctrl", "Ctrl+Shift"), null for none. When the button went down
+    /// somewhere else (<see cref="DragThreshold"/> or more away) it was a drag from
+    /// <paramref name="FromX"/>, <paramref name="FromY"/>.
+    /// </summary>
+    public sealed record MouseClick(int X, int Y, bool Right, string? Modifiers = null, int? FromX = null, int? FromY = null)
+        : UserInputEvent
+    {
+        /// <summary>Pixels the pointer must move between press and release to count as a drag.</summary>
+        public const int DragThreshold = 8;
+
+        public bool IsDrag => FromX is not null && FromY is not null;
+    }
 
     /// <summary>A shortcut or navigation key, e.g. "Ctrl+S", "Enter", "Alt+F4".</summary>
     public sealed record KeyCombination(string Name) : UserInputEvent;
@@ -28,7 +40,9 @@ public sealed class UserInputWatcher : IDisposable
     private const int WH_MOUSE_LL = 14;
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_RBUTTONDOWN = 0x0204;
     private const int WM_RBUTTONUP = 0x0205;
 
     private readonly Action<UserInputEvent> _onInput;
@@ -36,6 +50,7 @@ public sealed class UserInputWatcher : IDisposable
     private HookProc? _mouseProc;
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
+    private POINT? _pressedAt;
 
     public UserInputWatcher(Action<UserInputEvent> onInput) => _onInput = onInput;
 
@@ -71,10 +86,16 @@ public sealed class UserInputWatcher : IDisposable
         if (nCode >= 0)
         {
             var msg = wParam.ToInt32();
-            if (msg is WM_LBUTTONUP or WM_RBUTTONUP)
+            if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN)
+            {
+                _pressedAt = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam).pt;
+            }
+            else if (msg is WM_LBUTTONUP or WM_RBUTTONUP)
             {
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                Report(new UserInputEvent.MouseClick(data.pt.X, data.pt.Y, msg == WM_RBUTTONUP));
+                Report(Click(data.pt.X, data.pt.Y, msg == WM_RBUTTONUP, _pressedAt is { } p ? (p.X, p.Y) : null,
+                    IsDown(0x11), IsDown(0x12), IsDown(0x10)));
+                _pressedAt = null;
             }
         }
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
@@ -84,6 +105,25 @@ public sealed class UserInputWatcher : IDisposable
     {
         try { _onInput(evt); }
         catch { /* never let a handler break system input */ }
+    }
+
+    /// <summary>
+    /// A button release at (x, y), pressed at <paramref name="pressedAt"/>: a drag when
+    /// the two are <see cref="UserInputEvent.MouseClick.DragThreshold"/> or more apart. Pure, for tests.
+    /// </summary>
+    public static UserInputEvent.MouseClick Click(int x, int y, bool right, (int X, int Y)? pressedAt,
+        bool ctrl, bool alt, bool shift)
+    {
+        var held = new List<string>();
+        if (ctrl) held.Add("Ctrl");
+        if (alt) held.Add("Alt");
+        if (shift) held.Add("Shift");
+        var modifiers = held.Count > 0 ? string.Join("+", held) : null;
+        var drag = pressedAt is { } from &&
+                   Math.Max(Math.Abs(from.X - x), Math.Abs(from.Y - y)) >= UserInputEvent.MouseClick.DragThreshold;
+        return drag
+            ? new UserInputEvent.MouseClick(x, y, right, modifiers, pressedAt!.Value.X, pressedAt.Value.Y)
+            : new UserInputEvent.MouseClick(x, y, right, modifiers);
     }
 
     /// <summary>

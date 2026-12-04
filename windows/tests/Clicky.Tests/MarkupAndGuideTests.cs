@@ -489,7 +489,58 @@ public class MarkupAndGuideTests
         }
 
         Assert.True(guide.IsFinished);
-        Assert.Contains(view.Log, l => l.StartsWith("finished False: I keep losing track"));
+        // It says where it broke and what it saw, not just that it gave up.
+        Assert.Contains(view.Log, l => l.StartsWith("finished False: I'm stuck on step 1, “Switch to InDesign”") && l.Contains("What I see: wrong app."));
+        Assert.NotNull(guide.Outcome!.Problems);
+    }
+
+    [Fact]
+    public async Task Guide_TellsThePlannerWhatAlreadyFailed_SoARewriteTakesAnotherRoute()
+    {
+        var notDone = """{"doneThrough":0,"onTrack":true,"detail":"the browser still lists only Body9, so the paste hasn't landed"}""";
+        var planner = new ScriptedLlm("planner", ThreeStepPlan,
+            """{"status":"plan","steps":[{"instruction":"Open the Edit menu and choose Paste"}]}""");
+        var checker = new ScriptedLlm("checker", notDone, notDone, notDone);
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+
+        await guide.StartAsync();
+        Assert.DoesNotContain("what has not worked", planner.UserTexts[0]); // nothing failed yet
+        for (var i = 0; i < GuideSession.RetriesBeforeReplan; i++)
+        {
+            guide.OnUserInput(new GuideInput.Keys("Ctrl+V"));
+            await Settle();
+        }
+
+        var rewrite = planner.UserTexts[1];
+        Assert.Contains("what has not worked so far", rewrite);
+        Assert.Contains("step \"Click File\": the user pressed Ctrl+V, and it wasn't done; on screen: the browser still lists only Body9", rewrite);
+        // Three identical misses are one line, plus the reason for the rewrite.
+        Assert.Equal(2, guide.Problems.Count);
+        Assert.Contains("too hard or unclear", guide.Problems[1]);
+        Assert.Contains("never plan those moves again", GuideProtocol.PlannerPrompt);
+    }
+
+    [Fact]
+    public void Guide_DescribesCtrlClicksAndDrags_SoTheCheckerCanSeeStepsThatLeaveNoTrace()
+    {
+        var ctrlClick = new GuideInput.Click(new Point(100, 200), false, "'Viewport'", Modifiers: "Ctrl");
+        Assert.Equal("the user held Ctrl and clicked 'Viewport' at x=100, y=200 on screen 1", GuideProtocol.DescribeInput(ctrlClick, Screens));
+
+        var drag = new GuideInput.Click(new Point(120, 600), false, From: new Point(120, 200));
+        Assert.Equal("the user dragged from x=120, y=200 on screen 1 to x=120, y=600 on screen 1", GuideProtocol.DescribeInput(drag, Screens));
+        Assert.Contains("ctrl+click or alt+click that sets a source", GuideProtocol.CheckerPrompt);
+    }
+
+    [Theory]
+    [InlineData(100, 100, 103, 104, false)] // a click with a little jitter
+    [InlineData(100, 100, 100, 140, true)]  // a drag
+    public void InputWatcher_TellsDragsFromClicks(int fromX, int fromY, int x, int y, bool drag)
+    {
+        var click = UserInputWatcher.Click(x, y, right: false, (fromX, fromY), ctrl: true, alt: false, shift: true);
+        Assert.Equal(drag, click.IsDrag);
+        Assert.Equal("Ctrl+Shift", click.Modifiers);
+        Assert.Null(UserInputWatcher.Click(1, 1, false, null, false, false, false).Modifiers);
     }
 
 

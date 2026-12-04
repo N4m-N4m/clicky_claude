@@ -23,14 +23,15 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                 <Button Content="Open folder" Style="{StaticResource SoftButton}" Margin="0,0,8,0"
                         AutomationProperties.AutomationId="OpenKnowledgeFolder" Click="OpenFolder_Click" />
-                <Button Content="Add files…" Style="{StaticResource AccentButton}"
+                <!-- Names where the files go: the selected file's folder (General or an app). -->
+                <Button x:Name="AddButton" Content="Add files…" Style="{StaticResource AccentButton}"
                         AutomationProperties.AutomationId="AddKnowledgeFiles" Click="AddFiles_Click" />
             </StackPanel>
         </Grid>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="200" />
+                <ColumnDefinition Width="220" />
                 <ColumnDefinition Width="16" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -46,14 +47,31 @@
                          Background="Transparent" BorderThickness="0"
                          ItemContainerStyle="{StaticResource SessionRow}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         DisplayMemberPath="Name"
-                         SelectionChanged="FilesList_SelectionChanged" />
+                         SelectionChanged="FilesList_SelectionChanged">
+                    <!-- One group per folder; the header says when its files go with a question
+                         (same header recipe as the sessions list). -->
+                    <ListBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                               Margin="10,10,0,4" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ListBox.GroupStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </DockPanel>
 
             <!-- Nothing yet: say what to put here; otherwise the selected file. -->
             <TextBlock x:Name="EmptyText" Grid.ColumnSpan="3" Style="{StaticResource Hint}" FontSize="13" MaxWidth="360"
                        HorizontalAlignment="Left" VerticalAlignment="Top"
-                       Text="Add Markdown or text notes, like course material, docs or your own cheat sheets. Claude reads them with every question." />
+                       Text="Add Markdown or text notes, like course material, docs or your own cheat sheets. Claude reads them with every question; notes about an app go in its folder, made the first time Clicky guides you in it." />
             <TextBox x:Name="PreviewBox" Grid.Column="2" Style="{StaticResource CodeField}" IsReadOnly="True"
                      AcceptsReturn="True" TextWrapping="Wrap" Visibility="Collapsed"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" />

@@ -11,6 +11,44 @@ internal static class ClickyWindows
     public static void ExcludeFromCapture(Window window) =>
         SetWindowDisplayAffinity(Handle(window), WDA_EXCLUDEFROMCAPTURE);
 
+    /// <summary>Leave a popup (a context menu's own window) out of every screenshot.</summary>
+    public static void ExcludeFromCapture(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero) SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    }
+
+    /// <summary>
+    /// Every Clicky window and context menu stays out of screenshots: the models look at the
+    /// user's apps, and a report card or Clicky's own menu in the picture once became guide
+    /// steps ("click Cancel to close the report dialog"). Two windows are meant to be seen:
+    /// the user's markup (what they drew is part of the question) and the pointing smoke
+    /// fixture (its buttons are the targets). Call once at startup.
+    /// </summary>
+    public static void ExcludeAllFromCapture()
+    {
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is Window w and not MarkupWindow and not PointingSmokeWindow) ExcludeFromCapture(w);
+            }));
+        EventManager.RegisterClassHandler(typeof(System.Windows.Controls.ContextMenu),
+            System.Windows.Controls.ContextMenu.OpenedEvent,
+            new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is System.Windows.Controls.ContextMenu menu && PresentationSource.FromVisual(menu) is HwndSource source)
+                    ExcludeFromCapture(source.Handle);
+            }));
+    }
+
+    /// <summary>True when the window in front (the one taking keys) is one of Clicky's.</summary>
+    public static bool IsOwnWindowInFront()
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero) return false;
+        GetWindowThreadProcessIdWithPid(hwnd, out var pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
     /// <summary>Clicks work but the window never takes focus from the app the user is in.</summary>
     public static void NeverActivate(Window window)
     {

@@ -115,6 +115,9 @@ public static class DesignData
     /// <summary>The guide card after the guide ended (see GuideCardWindow's design constructor).</summary>
     public static string GuideFinished() => "guide-finished";
 
+    /// <summary>The Allow/Deny window asking to start an agent's plan.</summary>
+    public static string PlanApproval() => "plan";
+
     /// <summary>The guide card while the app is mapped once, before the first step.</summary>
     public static string GuidePreparing() => "guide-preparing";
 
