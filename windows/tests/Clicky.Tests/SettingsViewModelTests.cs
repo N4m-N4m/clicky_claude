@@ -568,9 +568,35 @@ public class SettingsViewModelTests : IDisposable
         await vm.TestElevenLabsAsync();
 
         Assert.NotNull(handler.LastRequest);
-        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
-        Assert.Contains("/v1/user/subscription", handler.LastRequest.RequestUri!.ToString());
+        // A speech request on the chosen voice: keys made only for text to speech have no
+        // access to /v1/user, so testing there failed keys that work.
+        Assert.Equal(HttpMethod.Post, handler.LastRequest!.Method);
+        Assert.Contains("/v1/text-to-speech/", handler.LastRequest.RequestUri!.ToString());
         Assert.True(handler.LastRequest.Headers.Contains("xi-api-key"));
+    }
+
+    [Fact]
+    public async Task TestElevenLabsAsync_WithoutKey_SaysSoWithoutCalling()
+    {
+        var handler = new CapturingHandler(HttpStatusCode.OK);
+        var vm = new SettingsViewModel(_secrets, _settings, new HttpClient(handler));
+
+        await vm.TestElevenLabsAsync();
+
+        Assert.Null(handler.LastRequest);
+        Assert.Equal(TestState.Failure, vm.ElevenLabsTestState);
+        Assert.Contains("Paste", vm.ElevenLabsTestError);
+    }
+
+    [Theory]
+    [InlineData(401, "{\"detail\":{\"status\":\"missing_permissions\",\"message\":\"The API key you used is missing the permission text_to_speech\"}}", "Text to Speech")]
+    [InlineData(401, "{\"detail\":{\"status\":\"invalid_api_key\",\"message\":\"Invalid API key\"}}", "recognise")]
+    [InlineData(404, "{\"detail\":{\"status\":\"voice_not_found\",\"message\":\"A voice with the voice_id x was not found.\"}}", "voice ID")]
+    [InlineData(400, "{\"detail\":{\"status\":\"something_new\",\"message\":\"Model is busy\"}}", "ElevenLabs: Model is busy")]
+    [InlineData(500, "not json", "having issues")]
+    public void ElevenLabsProblem_NamesTheCause(int status, string body, string expected)
+    {
+        Assert.Contains(expected, SettingsViewModel.ElevenLabsProblem(status, body));
     }
 
     // -- PropertyChanged notification tests --

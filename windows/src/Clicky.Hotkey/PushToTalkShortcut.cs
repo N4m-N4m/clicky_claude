@@ -26,4 +26,10 @@ public static class PushToTalkShortcutExtensions
         PushToTalkShortcut.WinAlt => "Win + Alt",
         _ => "Ctrl + Alt",
     };
+
+    /// <summary>Reads a saved chord name; unknown or empty → Ctrl + Alt.</summary>
+    public static PushToTalkShortcut Parse(string? saved) =>
+        Enum.TryParse<PushToTalkShortcut>(saved, ignoreCase: true, out var chord) && Enum.IsDefined(chord)
+            ? chord
+            : PushToTalkShortcut.ControlAlt;
 }

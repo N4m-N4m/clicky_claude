@@ -36,7 +36,7 @@ public interface IClaudeCodeProcess : IDisposable
 /// old screenshots never pile up in the model's context. After the turn the
 /// process is closed and a new spare is started for the next turn.
 /// </summary>
-public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
+public sealed class ClaudeCodeClient : ILlmClient, IUsageSource, IAsyncDisposable, IDisposable
 {
     public const string DefaultModel = "sonnet";
 
@@ -46,6 +46,10 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
     private readonly Func<ClaudeCodeLaunch, IClaudeCodeProcess> _startProcess;
     private readonly SemaphoreSlim _turnLock = new(1, 1);
     private readonly object _spareLock = new();
+    private readonly UsageCounter _usage = new();
+
+    /// <summary>Tokens and cost of every answer this client got, as Claude Code reported them.</summary>
+    public TurnUsage Used => _usage.Total;
     private (ClaudeCodeLaunch Launch, IClaudeCodeProcess Process)? _spare;
     private bool _disposed;
 
@@ -125,6 +129,7 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
                     }
                     if (evt.IsResult)
                     {
+                        _usage.Add(evt.Usage);
                         if (evt.ErrorMessage is not null)
                         {
                             retry = !answered && attempt < ClaudeCodeAccounts.MaxSwitchesPerRequest &&
@@ -224,7 +229,7 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
         });
     }
 
-    internal readonly record struct StreamEvent(string? TextDelta, bool IsResult, string? ErrorMessage);
+    internal readonly record struct StreamEvent(string? TextDelta, bool IsResult, string? ErrorMessage, TurnUsage? Usage = null);
 
     /// <summary>Reads one stream-json output line. Only text deltas and the final result matter.</summary>
     internal static StreamEvent ParseEvent(string line)
@@ -259,7 +264,7 @@ public sealed class ClaudeCodeClient : ILlmClient, IAsyncDisposable, IDisposable
                             ? r.GetString()
                             : root.TryGetProperty("subtype", out var st) ? st.GetString() : "unknown error";
                     }
-                    return new StreamEvent(null, true, message ?? (isError ? "unknown error" : null));
+                    return new StreamEvent(null, true, message ?? (isError ? "unknown error" : null), TurnUsage.FromClaudeResult(root));
             }
         }
         catch (JsonException)

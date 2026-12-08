@@ -60,7 +60,8 @@ public abstract record GuideInput
 /// one marked), how often a step had to be checked again, and the whole plan as it stood.
 /// </summary>
 public sealed record GuideOutcome(string Message, bool Success, IReadOnlyList<string> Steps, int Retries,
-    IReadOnlyList<string>? Plan = null, IReadOnlyList<string>? Problems = null);
+    IReadOnlyList<string>? Plan = null, IReadOnlyList<string>? Problems = null,
+    TurnUsage? PlanningUsage = null, TurnUsage? CheckingUsage = null);
 
 /// <summary>What a guide session shows and does on screen.</summary>
 public interface IGuideView
@@ -432,7 +433,20 @@ public sealed class GuideSession : IDisposable
         CurrentStep is not null && Succeeded != true
             ? CompletedSteps.Append(CurrentStep + " (not finished)").ToList()
             : CompletedSteps,
-        Retries, Plan, _problems.Count > 0 ? Problems : null);
+        Retries, Plan, _problems.Count > 0 ? Problems : null,
+        NullIfEmpty(PlanningUsage), NullIfEmpty(CheckingUsage));
+
+    private static TurnUsage? NullIfEmpty(TurnUsage usage) => usage.IsEmpty ? null : usage;
+
+    private readonly object _usageLock = new();
+    private TurnUsage _planningUsage = TurnUsage.None;
+    private TurnUsage _checkingUsage = TurnUsage.None;
+
+    /// <summary>What the planner's calls (writing and rewriting the plan) used so far.</summary>
+    public TurnUsage PlanningUsage { get { lock (_usageLock) return _planningUsage; } }
+
+    /// <summary>What the fast model's step checks used so far.</summary>
+    public TurnUsage CheckingUsage { get { lock (_usageLock) return _checkingUsage; } }
 
     /// <summary>Raised when the plan is written or revised (off the UI thread).</summary>
     public event Action<IReadOnlyList<string>>? PlanChanged;
@@ -609,8 +623,21 @@ public sealed class GuideSession : IDisposable
     private async Task<string> AskAsync(ILlmClient llm, IReadOnlyList<CapturedScreen> screens, string systemPrompt, string text)
     {
         var response = new StringBuilder();
-        await foreach (var delta in llm.SendAsync(Array.Empty<Message>(), screens, systemPrompt, text, _stop.Token).ConfigureAwait(false))
-            response.Append(delta);
+        var before = TurnUsage.Of(llm);
+        try
+        {
+            await foreach (var delta in llm.SendAsync(Array.Empty<Message>(), screens, systemPrompt, text, _stop.Token).ConfigureAwait(false))
+                response.Append(delta);
+        }
+        finally
+        {
+            var used = TurnUsage.Of(llm).Since(before);
+            lock (_usageLock)
+            {
+                if (ReferenceEquals(llm, _checker) && !ReferenceEquals(_checker, _planner)) _checkingUsage += used;
+                else _planningUsage += used;
+            }
+        }
         return response.ToString();
     }
 

@@ -18,6 +18,7 @@ public partial class SessionView : UserControl
     public void ShowSession(ChatSession? session, string talkShortcut)
     {
         TalkShortcut.Text = "Hold " + talkShortcut;
+        TypeShortcut.Text = talkShortcut + " + Space";
         Turns.ItemsSource = session is null
             ? Array.Empty<TurnItem>()
             : session.Turns.Select((t, i) => new TurnItem(t, new TurnRef(session.Id, i))).Reverse().ToList();
@@ -82,13 +83,41 @@ public partial class SessionView : UserControl
             ModeLabel = turn.Mode switch
             {
                 SessionTurnMode.Guide => "Guide",
-                SessionTurnMode.Do => "Task",
+                SessionTurnMode.Do => turn.Prompt.StartsWith('@') ? "Agent" : "Task",
                 _ => null,
             };
             TimeText = turn.At.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
             CanReplay = turn.Mode == SessionTurnMode.Guide;
             Steps = turn.Mode == SessionTurnMode.Guide ? GuideSteps(turn) : Array.Empty<StepItem>();
+            UsageText = UsageLine(turn.Details);
         }
+
+        /// <summary>
+        /// What the turn used. A guide is two models, so its planner (thinking) and its step
+        /// checks (executing) are shown apart; anything else is one line. Null when not counted.
+        /// </summary>
+        internal static string? UsageLine(TurnDetails? details)
+        {
+            if (details is null) return null;
+            var planning = details.PlanningUsage is { IsEmpty: false } p ? p : null;
+            var checking = details.CheckingUsage is { IsEmpty: false } c ? c : null;
+            if (planning is not null || checking is not null)
+            {
+                var parts = new List<string>();
+                if (planning is not null)
+                    parts.Add($"Planning ({Calls(planning.Calls, "call")}): {planning.Display()}");
+                if (checking is not null)
+                    parts.Add($"Checking ({Calls(checking.Calls, "check")}): {checking.Display()}");
+                return string.Join(Environment.NewLine, parts);
+            }
+            return details.Usage is { IsEmpty: false } u ? u.Display() : null;
+        }
+
+        private static string Calls(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+        /// <summary>Tokens and cost of the turn (see <see cref="UsageLine"/>).</summary>
+        public string? UsageText { get; }
+        public bool HasUsage => UsageText is not null;
 
         public TurnRef Ref { get; }
         public TurnRating? Rating { get; set; }

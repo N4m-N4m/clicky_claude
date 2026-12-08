@@ -156,6 +156,114 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    // -- Shortcuts --
+
+    /// <summary>A push-to-talk chord the user can pick.</summary>
+    public sealed record ChordChoice(Clicky.Hotkey.PushToTalkShortcut Value, string Display);
+
+    public static IReadOnlyList<ChordChoice> ChordChoices { get; } =
+        Enum.GetValues<Clicky.Hotkey.PushToTalkShortcut>()
+            .Select(c => new ChordChoice(c, Clicky.Hotkey.PushToTalkShortcutExtensions.DisplayName(c)))
+            .ToList();
+
+    private Clicky.Hotkey.PushToTalkShortcut _pushToTalkChord;
+
+    /// <summary>The keys held to talk; the same keys plus Space open the typed prompt.</summary>
+    public Clicky.Hotkey.PushToTalkShortcut PushToTalkChord
+    {
+        get => _pushToTalkChord;
+        set
+        {
+            if (_pushToTalkChord == value) return;
+            _pushToTalkChord = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TypeShortcutDisplay));
+        }
+    }
+
+    /// <summary>"Ctrl + Alt + Space": the chord that opens the typed prompt.</summary>
+    public string TypeShortcutDisplay => Clicky.Hotkey.PushToTalkShortcutExtensions.DisplayName(_pushToTalkChord) + " + Space";
+
+    // -- Skills --
+
+    private bool _askBeforeUsingSkills = true;
+
+    /// <summary>Tasks name the skills they want in their plan and use them only when the user approves.</summary>
+    public bool AskBeforeUsingSkills
+    {
+        get => _askBeforeUsingSkills;
+        set
+        {
+            if (_askBeforeUsingSkills == value) return;
+            _askBeforeUsingSkills = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>One of the user's Claude skills with whether tasks may use it.</summary>
+    public sealed class SkillToggle : INotifyPropertyChanged
+    {
+        private bool _enabled;
+
+        public SkillToggle(ClaudeSkill skill, bool enabled)
+        {
+            Skill = skill;
+            _enabled = enabled;
+        }
+
+        public ClaudeSkill Skill { get; }
+        public string Name => Skill.Name;
+        public string Description => Skill.Description;
+
+        public bool Enabled
+        {
+            get => _enabled;
+            set
+            {
+                if (_enabled == value) return;
+                _enabled = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Enabled)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    /// <summary>The skills found in the user's Claude skills folder (<see cref="ClaudeSkills.DefaultRoot"/>).</summary>
+    public IReadOnlyList<SkillToggle> Skills { get; private set; } = Array.Empty<SkillToggle>();
+
+    public bool HasSkills => Skills.Count > 0;
+
+    public string SkillsFolder => ClaudeSkills.DefaultRoot;
+
+    /// <summary>Looks for skills again (a skill added while the page is open).</summary>
+    public void RefreshSkills()
+    {
+        var off = new HashSet<string>(
+            Skills.Count > 0 ? Skills.Where(s => !s.Enabled).Select(s => s.Name) : _settingsStore.DisabledSkills,
+            StringComparer.OrdinalIgnoreCase);
+        Skills = ClaudeSkills.Discover().Select(s => new SkillToggle(s, !off.Contains(s.Name))).ToList();
+        OnPropertyChanged(nameof(Skills));
+        OnPropertyChanged(nameof(HasSkills));
+    }
+
+    // -- Knowledge sharing --
+
+    private string _knowledgeShareRepo = "";
+
+    /// <summary>The git repository (GitHub URL) app knowledge is shared through; empty = not shared.</summary>
+    public string KnowledgeShareRepo
+    {
+        get => _knowledgeShareRepo;
+        set
+        {
+            value = (value ?? "").Trim();
+            if (_knowledgeShareRepo == value) return;
+            _knowledgeShareRepo = value;
+            OnPropertyChanged();
+        }
+    }
+
     // -- Speech engines --
 
     public static IReadOnlyList<ProviderChoice> SpeechInputChoices => SpeechServices.InputChoices;
@@ -564,6 +672,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _settingsStore.RightWinOpensPrompt = _rightWinOpensPrompt;
         _settingsStore.SpeechInput = _speechInput;
         _settingsStore.SpeechOutput = _speechOutput;
+        _settingsStore.PushToTalkChord = _pushToTalkChord;
+        _settingsStore.AskBeforeUsingSkills = _askBeforeUsingSkills;
+        // Skills no longer installed keep their "off" so reinstalling one doesn't switch it on.
+        var installed = new HashSet<string>(Skills.Select(s => s.Name), StringComparer.OrdinalIgnoreCase);
+        _settingsStore.DisabledSkills = _settingsStore.DisabledSkills.Where(n => !installed.Contains(n))
+            .Concat(Skills.Where(s => !s.Enabled).Select(s => s.Name)).ToList();
+        _settingsStore.KnowledgeShareRepo = _knowledgeShareRepo;
 
         SettingsSaved?.Invoke(this, EventArgs.Empty);
     }
@@ -727,6 +842,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Tests the ElevenLabs key the way Clicky uses it: a two-letter speech request on the
+    /// voice in the form (about one credit). Account endpoints such as /v1/user need the
+    /// key's "User" permission, which keys made only for text to speech don't have, so a
+    /// working key used to come back as failed.
+    /// </summary>
     public async Task TestElevenLabsAsync(CancellationToken ct = default)
     {
         var key = _elevenLabsKeyIsSaved
@@ -736,11 +857,21 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         ElevenLabsTestState = TestState.Testing;
         ElevenLabsTestError = null;
 
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            ElevenLabsTestError = "Paste your ElevenLabs key first.";
+            ElevenLabsTestState = TestState.Failure;
+            return;
+        }
+
+        var voice = string.IsNullOrWhiteSpace(_elevenLabsVoiceId) ? SettingsStore.DefaultElevenLabsVoiceId : _elevenLabsVoiceId.Trim();
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get,
-                "https://api.elevenlabs.io/v1/user/subscription");
-            request.Headers.Add("xi-api-key", key);
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                $"https://api.elevenlabs.io/v1/text-to-speech/{Uri.EscapeDataString(voice)}?output_format=mp3_22050_32");
+            request.Headers.Add("xi-api-key", key.Trim());
+            request.Content = new StringContent(
+                "{\"text\":\"Hi\",\"model_id\":\"eleven_flash_v2_5\"}", System.Text.Encoding.UTF8, "application/json");
 
             using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
@@ -750,7 +881,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             }
             else
             {
-                ElevenLabsTestError = FriendlyError("ElevenLabs", (int)response.StatusCode);
+                var body = "";
+                try { body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false); }
+                catch (HttpRequestException) { }
+                ElevenLabsTestError = ElevenLabsProblem((int)response.StatusCode, body);
                 ElevenLabsTestState = TestState.Failure;
                 ClickyAnalytics.TrackProviderTestRun("elevenlabs", success: false, ErrorCategory((int)response.StatusCode));
             }
@@ -761,6 +895,45 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             ElevenLabsTestState = TestState.Failure;
             ClickyAnalytics.TrackProviderTestRun("elevenlabs", success: false, ErrorCategory(ex));
         }
+    }
+
+    /// <summary>
+    /// What an ElevenLabs error means for the user. Its body names the cause
+    /// (<c>{"detail":{"status":"missing_permissions","message":"…"}}</c>); the status code alone can't
+    /// tell a wrong key from a key without speech access or a voice that doesn't exist.
+    /// </summary>
+    internal static string ElevenLabsProblem(int statusCode, string? body)
+    {
+        string? status = null, message = null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("detail", out var detail))
+            {
+                if (detail.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    status = detail.TryGetProperty("status", out var st) ? st.GetString() : null;
+                    message = detail.TryGetProperty("message", out var m) ? m.GetString() : null;
+                }
+                else if (detail.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    message = detail.GetString();
+                }
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+
+        return status switch
+        {
+            "invalid_api_key" => "ElevenLabs doesn't recognise this key — check that you pasted all of it.",
+            "missing_permissions" => "This key isn't allowed to make speech. In ElevenLabs, edit the key and turn on Text to Speech.",
+            "voice_not_found" => "ElevenLabs has no voice with this voice ID — check the voice ID below.",
+            "quota_exceeded" => "Your ElevenLabs credits are used up for this month.",
+            "detected_unusual_activity" => "ElevenLabs paused free use for this account (unusual activity). A paid plan lifts it.",
+            _ when message is { Length: > 0 } => $"ElevenLabs: {message}",
+            _ => FriendlyError("ElevenLabs", statusCode),
+        };
     }
 
     // -- Helpers --
@@ -779,6 +952,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _selectedSpeakerDeviceId = ResolveSavedDeviceId(_settingsStore.SpeakerDeviceId, SpeakerDevices);
         _gamerModeEnabled = _settingsStore.GamerModeEnabled;
         _rightWinOpensPrompt = _settingsStore.RightWinOpensPrompt;
+        _pushToTalkChord = _settingsStore.PushToTalkChord;
+        _askBeforeUsingSkills = _settingsStore.AskBeforeUsingSkills;
+        _knowledgeShareRepo = _settingsStore.KnowledgeShareRepo;
+        RefreshSkills();
         _speechInput = _settingsStore.SpeechInput;
         _speechOutput = _settingsStore.SpeechOutput;
 

@@ -103,7 +103,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- ===== Sidebar (panel only): sessions, library, what's coming, quit ===== -->
+                <!-- ===== Sidebar (panel only): find a chat, new chat, sessions, knowledge, quit ===== -->
                 <Border x:Name="Sidebar"
                         Background="{StaticResource SidebarFill}"
                         BorderBrush="{StaticResource Divider}"
@@ -117,6 +117,47 @@
                                 <TextBlock Text="Clicky Claude" FontFamily="{StaticResource DisplayFont}" FontSize="14"
                                            FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" />
                             </StackPanel>
+                            <!-- Find a chat: by words in it, or by what kind of work it holds. -->
+                            <Grid Margin="0,0,0,8">
+                                <TextBox x:Name="SessionSearch"
+                                         AutomationProperties.AutomationId="SessionSearch"
+                                         AutomationProperties.Name="Search chats"
+                                         Style="{StaticResource Field}"
+                                         Padding="30,6,26,6"
+                                         TextChanged="SessionSearch_TextChanged"
+                                         PreviewKeyDown="SessionSearch_PreviewKeyDown" />
+                                <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="12"
+                                           Foreground="{StaticResource TextTertiary}" IsHitTestVisible="False"
+                                           VerticalAlignment="Center" Margin="11,1,0,0" />
+                                <TextBlock x:Name="SessionSearchHint" Text="Search chats" FontSize="13"
+                                           Foreground="{StaticResource TextTertiary}" IsHitTestVisible="False"
+                                           VerticalAlignment="Center" Margin="31,0,0,1" />
+                                <Button x:Name="ClearSearchButton"
+                                        AutomationProperties.AutomationId="ClearSearchButton"
+                                        Style="{StaticResource QuietButton}" Padding="5,2" Margin="0,0,3,0"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        ToolTip="Clear the search" Visibility="Collapsed"
+                                        Click="ClearSearch_Click">
+                                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="10" />
+                                </Button>
+                            </Grid>
+                            <Border Style="{StaticResource SegmentTrack}" Margin="0,0,0,10">
+                                <UniformGrid x:Name="SessionFilters" Rows="1">
+                                    <RadioButton x:Name="FilterAll" GroupName="SessionFilter" Style="{StaticResource Segment}" Padding="2,3" HorizontalContentAlignment="Center"
+                                                 AutomationProperties.AutomationId="FilterAll" IsChecked="True"
+                                                 Content="All"
+                                                 Checked="SessionFilter_Checked" />
+                                    <RadioButton x:Name="FilterTasks" GroupName="SessionFilter" Style="{StaticResource Segment}" Padding="2,3" HorizontalContentAlignment="Center"
+                                                 AutomationProperties.AutomationId="FilterTasks" ToolTip="Chats with tasks Claude did"
+                                                 Checked="SessionFilter_Checked" Content="Tasks" />
+                                    <RadioButton x:Name="FilterGuides" GroupName="SessionFilter" Style="{StaticResource Segment}" Padding="2,3" HorizontalContentAlignment="Center"
+                                                 AutomationProperties.AutomationId="FilterGuides" ToolTip="Chats with step-by-step guides"
+                                                 Checked="SessionFilter_Checked" Content="Guides" />
+                                    <RadioButton x:Name="FilterAgents" GroupName="SessionFilter" Style="{StaticResource Segment}" Padding="2,3" HorizontalContentAlignment="Center"
+                                                 AutomationProperties.AutomationId="FilterAgents" ToolTip="Chats with work handed to an @agent"
+                                                 Checked="SessionFilter_Checked" Content="Agents" />
+                                </UniformGrid>
+                            </Border>
                             <Button x:Name="NewChatButton"
                                     AutomationProperties.AutomationId="NewChatButton"
                                     Style="{StaticResource SoftButton}"
@@ -158,49 +199,12 @@
                                     <TextBlock Text="Knowledge" />
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="PromptNav" GroupName="PanelNav" Style="{StaticResource NavItem}"
-                                         AutomationProperties.AutomationId="PromptNav" Checked="Nav_Checked">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE8A5;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                                               VerticalAlignment="Center" Margin="0,1,10,0" />
-                                    <TextBlock Text="Prompt" />
-                                </StackPanel>
-                            </RadioButton>
-                            <!-- Not built yet: shown so the shape of the app is visible, but inert. -->
-                            <RadioButton GroupName="PanelNav" Style="{StaticResource NavItem}" IsEnabled="False"
-                                         ToolTipService.ShowOnDisabled="True" ToolTip="Your Do-mode task runs, in a later version">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE9D5;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                                                   VerticalAlignment="Center" Margin="0,1,10,0" />
-                                        <TextBlock Text="Tasks" />
-                                    </StackPanel>
-                                    <TextBlock Text="Soon" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                </Grid>
-                            </RadioButton>
-                            <RadioButton GroupName="PanelNav" Style="{StaticResource NavItem}" IsEnabled="False"
-                                         ToolTipService.ShowOnDisabled="True" ToolTip="Step-by-step guides you have run, in a later version">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE7BE;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                                                   VerticalAlignment="Center" Margin="0,1,10,0" />
-                                        <TextBlock Text="Guides" />
-                                    </StackPanel>
-                                    <TextBlock Text="Soon" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                </Grid>
-                            </RadioButton>
-                            <RadioButton GroupName="PanelNav" Style="{StaticResource NavItem}" IsEnabled="False"
-                                         ToolTipService.ShowOnDisabled="True" ToolTip="Manage your saved @agents, in a later version">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE99A;" FontFamily="{StaticResource IconFont}" FontSize="14"
-                                                   VerticalAlignment="Center" Margin="0,1,10,0" />
-                                        <TextBlock Text="Agents" />
-                                    </StackPanel>
-                                    <TextBlock Text="Soon" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                </Grid>
-                            </RadioButton>
                         </StackPanel>
+
+                        <TextBlock x:Name="NoSessionsText" DockPanel.Dock="Top" Visibility="Collapsed"
+                                   AutomationProperties.AutomationId="NoSessionsText"
+                                   Margin="10,14,10,0" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextTertiary}" />
 
                         <!-- Sessions, grouped by day; the current one is selected. -->
                         <ListBox x:Name="SessionsList"
@@ -223,7 +227,22 @@
                             </ListBox.GroupStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                    <!-- The icon says what the chat holds (chat, guide, task, agent); a search shows where it matched. -->
+                                    <Grid Margin="0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="22" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Icon}" FontFamily="{StaticResource IconFont}" FontSize="12"
+                                                   Foreground="{StaticResource TextTertiary}" VerticalAlignment="Top" Margin="0,3,0,0"
+                                                   ToolTip="{Binding KindName}" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                            <TextBlock Text="{Binding Snippet}" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                                       Visibility="{Binding HasSnippet, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+                                    </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
@@ -412,17 +431,6 @@
 
                         <local:KnowledgeView x:Name="KnowledgePage" Visibility="Collapsed" />
 
-                        <Grid x:Name="PromptPage" Visibility="Collapsed" Margin="24,18,24,24">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Style="{StaticResource Hint}" FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,12"
-                                       Text="The instructions Claude gets before your knowledge files and your question." />
-                            <TextBox x:Name="MasterPromptBox" Grid.Row="1" Style="{StaticResource CodeField}" IsReadOnly="True"
-                                     AcceptsReturn="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" />
-                        </Grid>
                     </Grid>
                 </DockPanel>
             </Grid>

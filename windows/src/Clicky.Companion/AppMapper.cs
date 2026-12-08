@@ -58,21 +58,45 @@ public sealed class AppProfiles
     public string? ReadAll(string app)
     {
         var folder = FolderFor(app);
-        if (!Directory.Exists(folder)) return null;
+        var shared = SharedFolderFor(app);
+        if (!Directory.Exists(folder) && shared is null) return null;
         var sb = new System.Text.StringBuilder();
         if (Read(app)?.Trim() is { Length: > 0 } overview) sb.AppendLine(overview);
-        foreach (var file in KnowledgeContextProvider.NotesIn(folder))
+        // The folder's other notes, behaviours\ included, then what others shared about the app.
+        foreach (var (root, label) in new[] { (folder, ""), (shared, "shared/") })
         {
-            if (Path.GetFileName(file).Equals(OverviewFile, StringComparison.OrdinalIgnoreCase)) continue;
-            string text;
-            try { text = File.ReadAllText(file).Trim(); } catch (IOException) { continue; }
-            if (text.Length == 0) continue;
-            if (sb.Length > 0) sb.AppendLine();
-            sb.Append("--- ").Append(Path.GetFileName(file)).AppendLine(" ---").AppendLine(text);
+            if (root is null || !Directory.Exists(root)) continue;
+            foreach (var file in NotesBelow(root))
+            {
+                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                if (label.Length == 0 && relative.Equals(OverviewFile, StringComparison.OrdinalIgnoreCase)) continue;
+                string text;
+                try { text = File.ReadAllText(file).Trim(); } catch (IOException) { continue; }
+                if (text.Length == 0) continue;
+                if (sb.Length > 0) sb.AppendLine();
+                sb.Append("--- ").Append(label).Append(relative).AppendLine(" ---").AppendLine(text);
+            }
         }
+        if (KnowledgeContextProvider.ScriptsFor(app, Path.GetDirectoryName(Root)) is { Length: > 0 } scripts)
+            sb.AppendLine().AppendLine(scripts);
         var all = sb.ToString().Trim();
         return all.Length == 0 ? null : all;
     }
+
+    /// <summary>The app's folder in the shared checkout, when others shared notes on it.</summary>
+    public string? SharedFolderFor(string app)
+    {
+        var knowledge = Path.GetDirectoryName(Root);
+        if (knowledge is null) return null;
+        var folder = Path.Combine(knowledge, SharedKnowledge.FolderName, "apps", SafeName(app));
+        return Directory.Exists(folder) ? folder : null;
+    }
+
+    /// <summary>Notes in a folder and below it (behaviours\…), top level first, by name.</summary>
+    private static IEnumerable<string> NotesBelow(string folder) =>
+        KnowledgeContextProvider.EnumerateKnowledgeFiles(folder)
+            .OrderBy(f => Path.GetRelativePath(folder, f).Count(c => c == Path.DirectorySeparatorChar))
+            .ThenBy(f => f, StringComparer.OrdinalIgnoreCase);
 
     public void Save(string app, string markdown)
     {
@@ -176,6 +200,32 @@ public sealed class AppMapper
         "Bash(where:*)", "Bash(reg query:*)", "Bash(ls:*)",
     };
 
+    /// <summary>Finished actions listed under the current one while mapping.</summary>
+    public const int ProgressShown = 3;
+
+    /// <summary>
+    /// The guide card's text while an app is mapped (<c>GuideCardWindow.ShowPreparing</c> reads it):
+    /// "Getting to know {app} first: {now}", then "why …", "done …" and "time m:ss" lines.
+    /// </summary>
+    public static string Progress(string app, string now, string? why, IReadOnlyList<string> done, TimeSpan elapsed)
+    {
+        var sb = new System.Text.StringBuilder($"Getting to know {app} first: {now}");
+        if (!string.IsNullOrWhiteSpace(why)) sb.Append("\nwhy ").Append(why);
+        foreach (var d in done) sb.Append("\ndone ").Append(d);
+        sb.Append("\ntime ").Append($"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
+        return sb.ToString();
+    }
+
+    /// <summary>The first sentence of the agent's note, one line, at most 140 characters; "" when none.</summary>
+    internal static string FirstSentence(string text)
+    {
+        var line = text.ReplaceLineEndings(" ").Trim().TrimStart('#', '-', '*', ' ');
+        if (line.Length == 0) return "";
+        var end = line.IndexOfAny(new[] { '.', '!', '?' });
+        if (end > 0 && end < line.Length - 1) line = line[..(end + 1)];
+        return line.Length <= 140 ? line : line[..139] + "…";
+    }
+
     private readonly AgentTaskRunner _runner;
     private readonly AgentWorkspace _workspace;
     private readonly Func<string> _model;
@@ -209,6 +259,9 @@ public sealed class AppMapper
           indicators, so a guide can tell whether a step worked.
         - pitfalls: modes, things that look clickable but aren't, common dialogs.
 
+        these notes may be shared with other people who use {{app}}: write only about the software. never
+        mention the user, their files, documents, folders, accounts or what they are working on.
+
         reply with only the notes, as markdown under 70 lines, starting with "# {{app}}". plain facts, no
         preamble, nothing about this task.
         """;
@@ -224,7 +277,18 @@ public sealed class AppMapper
         if (_profiles.Read(app)?.Trim() is { Length: > 0 }) return _profiles.ReadAll(app);
         lock (_failedThisRun) if (_failedThisRun.Contains(app)) return null;
 
-        status($"Getting to know {app} first: once per app, before its first guide");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var done = new List<string>();
+        const string first = "once per app, before its first guide";
+        string now = first;
+        string? why = null;
+        void Report()
+        {
+            List<string> recent;
+            lock (done) recent = done.TakeLast(ProgressShown).ToList();
+            status(Progress(app, now, why, recent, clock.Elapsed));
+        }
+        Report();
         DebugLog.Write($"[MAP] start app={app}");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeLimit);
@@ -241,9 +305,23 @@ public sealed class AppMapper
 
         try
         {
+            // A tick each few seconds keeps the elapsed time moving while one tool runs long.
+            using var ticker = new System.Threading.Timer(_ => Report(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             var finished = await _runner.RunAsync(launch, evt =>
             {
-                if (evt is AgentTaskEvent.Step step) status($"Getting to know {app} first: {step.Description}");
+                switch (evt)
+                {
+                    case AgentTaskEvent.Step step:
+                        lock (done) if (now != first) done.Add(now);
+                        now = step.Description;
+                        Report();
+                        break;
+                    case AgentTaskEvent.Note note when FirstSentence(note.Text) is { Length: > 0 } said:
+                        // The agent's own words say why it does what it does next.
+                        why = said;
+                        Report();
+                        break;
+                }
             }, limit.Token).ConfigureAwait(false);
 
             var notes = finished.Result?.Trim() ?? "";

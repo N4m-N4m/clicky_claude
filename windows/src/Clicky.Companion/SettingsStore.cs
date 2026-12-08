@@ -40,6 +40,9 @@ public class SettingsStore
         set { lock (_lock) { _data.LlmModel = value; Save(); } }
     }
 
+    /// <summary>ElevenLabs' "Adam" voice, used until the user picks another.</summary>
+    public const string DefaultElevenLabsVoiceId = "pNInz6obpgDQGcFmaJgB";
+
     public string ElevenLabsVoiceId
     {
         get { lock (_lock) return _data.ElevenLabsVoiceId; }
@@ -88,6 +91,40 @@ public class SettingsStore
     {
         get { lock (_lock) return _data.AgentModel; }
         set { lock (_lock) { _data.AgentModel = value; Save(); } }
+    }
+
+    /// <summary>The chord held to talk: a <see cref="Clicky.Hotkey.PushToTalkShortcut"/> name.</summary>
+    public Clicky.Hotkey.PushToTalkShortcut PushToTalkChord
+    {
+        get { lock (_lock) return Clicky.Hotkey.PushToTalkShortcutExtensions.Parse(_data.PushToTalkChord); }
+        set { lock (_lock) { _data.PushToTalkChord = value.ToString(); Save(); } }
+    }
+
+    /// <summary>
+    /// When a task could use one of the user's Claude skills, Clicky names them in the plan
+    /// and asks first. Off: tasks use matching skills without asking.
+    /// </summary>
+    public bool AskBeforeUsingSkills
+    {
+        get { lock (_lock) return _data.AskBeforeUsingSkills; }
+        set { lock (_lock) { _data.AskBeforeUsingSkills = value; Save(); } }
+    }
+
+    /// <summary>Skills (folder names) the user turned off: tasks never get them.</summary>
+    public IReadOnlyList<string> DisabledSkills
+    {
+        get { lock (_lock) return _data.DisabledSkills.ToList(); }
+        set { lock (_lock) { _data.DisabledSkills = value.Distinct(StringComparer.OrdinalIgnoreCase).ToList(); Save(); } }
+    }
+
+    /// <summary>
+    /// Git repository (a GitHub URL) that app knowledge is shared through; empty = not shared.
+    /// Only notes about the software go there (see <see cref="SharedKnowledge"/>).
+    /// </summary>
+    public string KnowledgeShareRepo
+    {
+        get { lock (_lock) return _data.KnowledgeShareRepo; }
+        set { lock (_lock) { _data.KnowledgeShareRepo = (value ?? "").Trim(); Save(); } }
     }
 
     public bool GamerModeEnabled
@@ -175,7 +212,7 @@ public class SettingsStore
         // Default to Adam — one of ElevenLabs' built-in default voices that free
         // API tier users are allowed to synthesize. Library voices (like the
         // previous default) require a paid plan and 402 at runtime.
-        public string ElevenLabsVoiceId { get; set; } = "pNInz6obpgDQGcFmaJgB";
+        public string ElevenLabsVoiceId { get; set; } = DefaultElevenLabsVoiceId;
 
         [JsonPropertyName("onboardingComplete")]
         public bool OnboardingComplete { get; set; }
@@ -191,5 +228,17 @@ public class SettingsStore
 
         [JsonPropertyName("speakerDeviceId")]
         public string SpeakerDeviceId { get; set; } = "";
+
+        [JsonPropertyName("pushToTalkChord")]
+        public string PushToTalkChord { get; set; } = "";
+
+        [JsonPropertyName("askBeforeUsingSkills")]
+        public bool AskBeforeUsingSkills { get; set; } = true;
+
+        [JsonPropertyName("disabledSkills")]
+        public List<string> DisabledSkills { get; set; } = new();
+
+        [JsonPropertyName("knowledgeShareRepo")]
+        public string KnowledgeShareRepo { get; set; } = "";
     }
 }

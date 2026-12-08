@@ -20,5 +20,10 @@ internal static class TestEnvironment
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLICKY_KNOWLEDGE_DIR")))
             Environment.SetEnvironmentVariable("CLICKY_KNOWLEDGE_DIR",
                 Path.Combine(Path.GetTempPath(), "clicky-tests", "knowledge-" + Environment.ProcessId));
+
+        // Likewise the user's Claude skills: settings and agent prompts in tests must not list them.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLICKY_SKILLS_DIR")))
+            Environment.SetEnvironmentVariable("CLICKY_SKILLS_DIR",
+                Path.Combine(Path.GetTempPath(), "clicky-tests", "skills-" + Environment.ProcessId));
     }
 }

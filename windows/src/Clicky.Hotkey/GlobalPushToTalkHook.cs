@@ -50,6 +50,13 @@ public sealed class GlobalPushToTalkHook : IDisposable
         set => _engine.RightWinOpensPrompt = value;
     }
 
+    /// <summary>The chord held to talk (Settings → Shortcuts); applies from the next key event.</summary>
+    public PushToTalkShortcut Chord
+    {
+        get => _engine.Chord;
+        set => _engine.Chord = value;
+    }
+
     /// <summary>Read transitions as they happen. Safe to await from any thread.</summary>
     public ChannelReader<ShortcutTransition> Transitions => _channel.Reader;
 

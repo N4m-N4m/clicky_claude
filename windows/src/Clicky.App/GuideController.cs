@@ -27,6 +27,9 @@ internal sealed class GuideController : IGuideView, IDisposable
 
     public event Action? Closed;
 
+    /// <summary>The user asked to see the whole guide (every step, its state) in Clicky's panel.</summary>
+    public event Action? ExpandRequested;
+
     /// <summary>Raised once when the guide ends (done, stuck or stopped), off the UI thread.</summary>
     public event Action<GuideOutcome>? Ended;
 
@@ -51,6 +54,7 @@ internal sealed class GuideController : IGuideView, IDisposable
         _checker = checker;
         _card = new GuideCardWindow(goal);
         _card.SkipRequested += () => _ = _session!.SkipAsync();
+        _card.ExpandRequested += () => ExpandRequested?.Invoke();
         _card.StopRequested += () =>
         {
             if (_session!.IsFinished) Close();

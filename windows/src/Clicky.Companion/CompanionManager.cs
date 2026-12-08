@@ -50,6 +50,9 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     private readonly CompanionViewModel _viewModel;
     private readonly GlobalPushToTalkHook _hook;
     private ILlmClient _llmClient;
+
+    /// <summary>What the chat model's calls have used so far (only grows; zero for clients that don't count).</summary>
+    public TurnUsage ChatUsage => TurnUsage.Of(_llmClient);
     private readonly object _swapLock = new();
     private readonly ISpeechTranscriber _transcriber;
     private readonly ISpeechSynthesizer _ttsClient;
@@ -383,7 +386,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
 
         if (!_voiceInputAvailable)
         {
-            _viewModel.LastError = "Voice input is off in Settings. Press Ctrl+Alt+Space to type instead.";
+            _viewModel.LastError = $"Voice input is off in Settings. Press {_viewModel.PushToTalkShortcutDisplay} + Space to type instead.";
             return;
         }
 

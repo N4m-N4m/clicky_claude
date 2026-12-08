@@ -64,6 +64,12 @@
                                          Visibility="{Binding HasReply, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="{Binding Error}" FontSize="13" Foreground="{StaticResource Error}" TextWrapping="Wrap" Margin="2,0,0,0"
                                            Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                                <!-- What the turn used; a guide's planner and step checks apart. -->
+                                <TextBlock Text="{Binding UsageText}" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                           Margin="2,6,0,0" TextWrapping="Wrap"
+                                           AutomationProperties.AutomationId="TurnUsage"
+                                           ToolTip="Tokens the model read and wrote, and what they cost at API prices (a subscription isn't charged per call)"
+                                           Visibility="{Binding HasUsage, Converter={StaticResource BoolToVis}}" />
 
                                 <Grid Margin="-4,6,0,0">
                                     <Grid.ColumnDefinitions>
@@ -107,7 +113,7 @@
                 <TextBlock Text="Talk" Style="{StaticResource RowLabel}" />
                 <TextBlock x:Name="TalkShortcut" Style="{StaticResource RowValue}" />
                 <TextBlock Grid.Row="2" Text="Type" Style="{StaticResource RowLabel}" />
-                <TextBlock Grid.Row="2" Text="Ctrl + Alt + Space" Style="{StaticResource RowValue}" />
+                <TextBlock x:Name="TypeShortcut" Grid.Row="2" Text="Ctrl + Alt + Space" Style="{StaticResource RowValue}" />
                 <TextBlock Grid.Row="4" Text="Mark the screen" Style="{StaticResource RowLabel}" />
                 <TextBlock Grid.Row="4" Text="AltGr + Right Win" Style="{StaticResource RowValue}" />
             </Grid>

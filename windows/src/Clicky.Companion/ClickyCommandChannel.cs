@@ -11,7 +11,17 @@ public sealed record ClickyCommand(
     [property: JsonPropertyName("command")] string Command,
     [property: JsonPropertyName("text")] string? Text = null,
     [property: JsonPropertyName("speak")] bool Speak = false,
-    [property: JsonPropertyName("detail")] string? Detail = null);
+    [property: JsonPropertyName("detail")] string? Detail = null,
+    [property: JsonPropertyName("skills")] IReadOnlyList<string>? Skills = null);
+
+/// <summary>
+/// The answer to a command: <see cref="Error"/> null means it worked. <see cref="Skills"/> is set
+/// for an approved plan that named skills: the ones the user left ticked.
+/// </summary>
+public sealed record ClickyReply(string? Error, IReadOnlyList<string>? Skills = null)
+{
+    public static readonly ClickyReply Ok = new((string?)null);
+}
 
 /// <summary>
 /// A local named pipe the running Clicky listens on, so a second launch
@@ -48,16 +58,25 @@ public sealed class ClickyCommandChannel : IDisposable
     public const string Guide = "guide";
 
     private readonly string _pipeName;
-    private readonly Func<ClickyCommand, Task<string?>> _handle;
+    private readonly Func<ClickyCommand, Task<ClickyReply>> _handle;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
 
     /// <param name="handle">Runs a command; returns null on success or an error message.</param>
     public ClickyCommandChannel(Func<ClickyCommand, Task<string?>> handle, string? pipeName = null)
+        : this(async command => new ClickyReply(await handle(command).ConfigureAwait(false)), pipeName, replies: true)
+    {
+    }
+
+    private ClickyCommandChannel(Func<ClickyCommand, Task<ClickyReply>> handle, string? pipeName, bool replies)
     {
         _handle = handle;
         _pipeName = pipeName ?? DefaultPipeName;
     }
+
+    /// <summary>A channel whose replies can carry more than an error (a plan's approved skills).</summary>
+    public static ClickyCommandChannel WithReplies(Func<ClickyCommand, Task<ClickyReply>> handle, string? pipeName = null) =>
+        new(handle, pipeName, replies: true);
 
     public static string DefaultPipeName => $"ClickyCommands-{Environment.UserName}";
 
@@ -109,21 +128,24 @@ public sealed class ClickyCommandChannel : IDisposable
                 using var reader = new StreamReader(server, new UTF8Encoding(false), leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
 
-                string? error;
+                ClickyReply reply;
                 try
                 {
                     var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
                     var command = line is null ? null : JsonSerializer.Deserialize<ClickyCommand>(line);
-                    error = command is null || string.IsNullOrWhiteSpace(command.Command)
-                        ? "empty command"
+                    reply = command is null || string.IsNullOrWhiteSpace(command.Command)
+                        ? new ClickyReply("empty command")
                         : await _handle(command).ConfigureAwait(false);
                 }
                 catch (JsonException ex)
                 {
-                    error = "invalid command: " + ex.Message;
+                    reply = new ClickyReply("invalid command: " + ex.Message);
                 }
 
-                await writer.WriteLineAsync(JsonSerializer.Serialize(new { ok = error is null, error })).ConfigureAwait(false);
+                var json = reply.Skills is null
+                    ? JsonSerializer.Serialize(new { ok = reply.Error is null, error = reply.Error })
+                    : JsonSerializer.Serialize(new { ok = reply.Error is null, error = reply.Error, skills = reply.Skills });
+                await writer.WriteLineAsync(json).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {

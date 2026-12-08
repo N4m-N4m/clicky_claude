@@ -23,6 +23,9 @@ public sealed class AgentTaskRecord
     public string? Result { get; internal set; }
     public TimeSpan Duration { get; internal set; }
 
+    /// <summary>What the task's model calls used, once it has finished.</summary>
+    public TurnUsage? Usage { get; internal set; }
+
     /// <summary>The saved Markdown result, once the task has finished.</summary>
     public string? ResultPath { get; internal set; }
     internal CancellationTokenSource Cancel { get; } = new();
@@ -109,7 +112,7 @@ public sealed class AgentTaskManager : IDisposable
             // The permission prompt is answered by Clicky's own MCP server.
             PermissionPromptTool: _workspace.McpScriptPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool,
             AppendSystemPrompt: planned
-                ? _workspace.SystemPromptAddition() + Environment.NewLine + AgentWorkspace.PlanFirstPrompt
+                ? _workspace.SystemPromptAddition(planned: true) + Environment.NewLine + AgentWorkspace.PlanFirstPrompt
                 : _workspace.SystemPromptAddition());
 
         _ = Task.Run(() => RunAsync(task, launch));
@@ -126,6 +129,7 @@ public sealed class AgentTaskManager : IDisposable
             if (finished.PermissionDenials > 0)
                 task.Result += $"\n\n({finished.PermissionDenials} step(s) were not allowed.)";
             task.Duration = finished.Duration;
+            task.Usage = finished.Usage;
         }
         catch (OperationCanceledException)
         {

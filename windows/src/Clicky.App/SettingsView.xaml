@@ -6,6 +6,7 @@
              Foreground="{StaticResource TextPrimary}">
     <UserControl.Resources>
         <local:NullToVisibilityConverter x:Key="NullToCollapsed" />
+        <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVis" />
         <!-- One width for every key's row so the Change/Test buttons line up. -->
         <Style x:Key="KeyAction" TargetType="Button" BasedOn="{StaticResource SoftButton}">
             <Setter Property="FontSize" Value="12" />
@@ -34,12 +35,33 @@
             </Grid>
         </Border>
 
-        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left">
+        <!-- Categories: one at a time, so each stays short enough to read without scrolling far. -->
+        <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Divider}" Padding="20,10,20,10">
+            <Border Style="{StaticResource SegmentTrack}" HorizontalAlignment="Left">
+                <StackPanel x:Name="CategoryBar" Orientation="Horizontal">
+                    <RadioButton x:Name="ModelTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Model"
+                                 AutomationProperties.AutomationId="ModelTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="VoiceTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Voice"
+                                 AutomationProperties.AutomationId="VoiceTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="ShortcutsTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Shortcuts"
+                                 AutomationProperties.AutomationId="ShortcutsTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="SkillsTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Skills"
+                                 AutomationProperties.AutomationId="SkillsTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="KnowledgeTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Sharing"
+                                 AutomationProperties.AutomationId="SharingTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="PromptTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="Prompt"
+                                 AutomationProperties.AutomationId="PromptTab" Checked="Category_Checked" />
+                    <RadioButton x:Name="GeneralTab" GroupName="SettingsCategory" Style="{StaticResource Segment}" Content="General"
+                                 AutomationProperties.AutomationId="GeneralTab" Checked="Category_Checked" />
+                </StackPanel>
+            </Border>
+        </Border>
 
+        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid>
+            <StackPanel x:Name="ModelCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
                 <!-- Model -->
-                <TextBlock Text="Model" Style="{StaticResource SectionHeading}" />
-                <StackPanel>
+                                <StackPanel>
                     <StackPanel>
                         <TextBlock Text="Service" Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="ProviderCombo"
@@ -116,12 +138,10 @@
                                    Margin="12,0,0,0" MaxWidth="400" />
                     </StackPanel>
                 </StackPanel>
-
-                <Border Height="1" Background="{StaticResource Divider}" Margin="0,22" />
-
+            </StackPanel>
+            <StackPanel x:Name="VoiceCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
                 <!-- Voice -->
-                <TextBlock Text="Voice" Style="{StaticResource SectionHeading}" />
-                <StackPanel>
+                                <StackPanel>
                     <StackPanel>
                         <TextBlock Text="Speech to text" Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="SpeechInputCombo"
@@ -165,6 +185,8 @@
                     <Button x:Name="AssemblyAiTestBtn" Grid.Column="2" Content="Test" Style="{StaticResource KeyAction}"
                             Click="AssemblyAiTest_Click" />
                 </Grid>
+                <TextBlock x:Name="AssemblyAiTestError" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
+                           TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="AssemblyAiTestError" />
                 <TextBlock Text="{Binding AssemblyAiKeyError}" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
                            Visibility="{Binding AssemblyAiKeyError, Converter={StaticResource NullToCollapsed}}" />
 
@@ -191,6 +213,8 @@
                     <Button x:Name="ElevenLabsTestBtn" Grid.Column="2" Content="Test" Style="{StaticResource KeyAction}"
                             Click="ElevenLabsTest_Click" />
                 </Grid>
+                <TextBlock x:Name="ElevenLabsTestError" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
+                           TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="ElevenLabsTestError" />
                 <TextBlock Text="{Binding ElevenLabsKeyError}" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
                            Visibility="{Binding ElevenLabsKeyError, Converter={StaticResource NullToCollapsed}}" />
 
@@ -225,11 +249,29 @@
                                   SelectedValue="{Binding SelectedSpeakerDeviceId, Mode=TwoWay}" />
                     </StackPanel>
                 </StackPanel>
-
-                <Border Height="1" Background="{StaticResource Divider}" Margin="0,22" />
-
-                <!-- Behaviour -->
-                <TextBlock Text="Behaviour" Style="{StaticResource SectionHeading}" />
+            </StackPanel>
+            <StackPanel x:Name="ShortcutsCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
+                                <TextBlock Text="Hold to talk" Style="{StaticResource FieldLabel}" />
+                <ComboBox x:Name="ChordCombo"
+                          AutomationProperties.AutomationId="ChordCombo"
+                          Style="{StaticResource Dropdown}"
+                          ItemsSource="{Binding ChordChoices}"
+                          DisplayMemberPath="Display"
+                          SelectedValuePath="Value"
+                          SelectedValue="{Binding PushToTalkChord, Mode=TwoWay}" />
+                <Grid Margin="0,18,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="10" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Type a question" Style="{StaticResource RowLabel}" />
+                    <TextBlock Text="{Binding TypeShortcutDisplay}" Style="{StaticResource RowValue}"
+                               AutomationProperties.AutomationId="TypeShortcutText" />
+                    <TextBlock Grid.Row="2" Text="Mark the screen" Style="{StaticResource RowLabel}" />
+                    <TextBlock Grid.Row="2" Text="AltGr + Right Win" Style="{StaticResource RowValue}" />
+                </Grid>
+                <Border Height="1" Background="{StaticResource Divider}" Margin="0,18" />
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -245,7 +287,81 @@
                                   Style="{StaticResource SlideToggle}" VerticalAlignment="Center"
                                   IsChecked="{Binding RightWinOpensPrompt, Mode=TwoWay}" />
                 </Grid>
-                <Grid Margin="0,16,0,0">
+            </StackPanel>
+            <StackPanel x:Name="SkillsCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
+                                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,24,0">
+                        <TextBlock Text="Ask before a task uses a skill" FontSize="13" />
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap"
+                                   Text="The task's plan lists the skills it wants, each with a tick box. Off: tasks use them without asking." />
+                    </StackPanel>
+                    <ToggleButton Grid.Column="1" x:Name="AskSkillsToggle"
+                                  AutomationProperties.AutomationId="AskSkillsToggle"
+                                  Style="{StaticResource SlideToggle}" VerticalAlignment="Center"
+                                  IsChecked="{Binding AskBeforeUsingSkills, Mode=TwoWay}" />
+                </Grid>
+                <Grid Margin="0,22,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Your skills" Style="{StaticResource FieldLabel}" Margin="0" />
+                    <Button Grid.Column="1" Content="Open folder" Style="{StaticResource LinkButton}"
+                            AutomationProperties.AutomationId="OpenSkillsFolder" Click="OpenSkillsFolder_Click" />
+                </Grid>
+                <ItemsControl x:Name="SkillsList" AutomationProperties.AutomationId="SkillsList" ItemsSource="{Binding Skills}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource Divider}" Padding="0,9">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,24,0">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" />
+                                        <TextBlock Text="{Binding Description}" Style="{StaticResource Hint}" Margin="0,2,0,0"
+                                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34"
+                                                   ToolTip="{Binding Description}" />
+                                    </StackPanel>
+                                    <ToggleButton Grid.Column="1" Style="{StaticResource SlideToggle}" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="{Binding Name}"
+                                                  IsChecked="{Binding Enabled, Mode=TwoWay}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="NoSkillsText" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"
+                           Visibility="{Binding HasSkills, Converter={StaticResource InverseBoolToVis}}"
+                           Text="{Binding SkillsFolder, StringFormat='No skills yet. Claude Code skills in {0} show up here.'}" />
+            </StackPanel>
+            <StackPanel x:Name="KnowledgeCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
+                                <TextBlock Text="GitHub repository" Style="{StaticResource FieldLabel}" />
+                <TextBox x:Name="ShareRepoBox" Style="{StaticResource Field}"
+                         AutomationProperties.AutomationId="ShareRepoBox"
+                         Text="{Binding KnowledgeShareRepo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Text="For example https://github.com/you/clicky-knowledge. Clicky pulls what others shared there and pushes the app folders you share, using your git sign-in." />
+                <TextBlock Text="What is shared" Style="{StaticResource FieldLabel}" Margin="0,18,0,6" />
+                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" LineHeight="18"
+                           Text="Only notes about the software: each app's overview, its guides, behaviour notes and scripts. Your own notes, names, paths, emails and file names are left out." />
+            </StackPanel>
+            <StackPanel x:Name="PromptCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,10" TextWrapping="Wrap"
+                           Text="What Claude gets before your knowledge files and your question." />
+                <TextBox x:Name="BasePromptBox" Style="{StaticResource CodeField}" IsReadOnly="True"
+                         AutomationProperties.AutomationId="BasePromptBox"
+                         AcceptsReturn="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" />
+            </StackPanel>
+            <StackPanel x:Name="GeneralCategory" Margin="24,18,24,24" MaxWidth="600" HorizontalAlignment="Left" Visibility="Collapsed">
+                <TextBlock Text="Cursor" Style="{StaticResource SectionHeading}" />
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -277,6 +393,7 @@
                     <TextBlock Grid.Row="2" Text="{Binding ScreenCapturePermissionDisplay}" Style="{StaticResource RowValue}" />
                 </Grid>
             </StackPanel>
+            </Grid>
         </ScrollViewer>
     </DockPanel>
 </UserControl>

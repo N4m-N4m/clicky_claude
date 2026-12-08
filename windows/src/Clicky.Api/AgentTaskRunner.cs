@@ -25,7 +25,8 @@ public abstract record AgentTaskEvent
     public sealed record Note(string Text) : AgentTaskEvent;
 
     /// <summary>The task ended. <see cref="IsError"/> covers failures and refusals.</summary>
-    public sealed record Finished(string Result, bool IsError, int Turns, TimeSpan Duration, int PermissionDenials) : AgentTaskEvent;
+    public sealed record Finished(string Result, bool IsError, int Turns, TimeSpan Duration, int PermissionDenials,
+        TurnUsage? Usage = null) : AgentTaskEvent;
 }
 
 /// <summary>
@@ -172,12 +173,29 @@ public sealed class AgentTaskRunner
                 var denials = root.TryGetProperty("permission_denials", out var pd) && pd.ValueKind == JsonValueKind.Array
                     ? pd.GetArrayLength()
                     : 0;
-                yield return new AgentTaskEvent.Finished(result.Trim(), isError, turns, TimeSpan.FromMilliseconds(ms), denials);
+                var usage = TurnUsage.FromClaudeResult(root);
+                yield return new AgentTaskEvent.Finished(result.Trim(), isError, turns, TimeSpan.FromMilliseconds(ms), denials, usage);
             }
         }
     }
 
     /// <summary>A short, plain description of a tool call for the progress line.</summary>
+    private static string Sentence(string text)
+    {
+        var t = Clip(text.Trim().TrimEnd('.'), 90);
+        return t.Length == 0 ? t : char.ToUpperInvariant(t[0]) + t[1..];
+    }
+
+    private static string FirstWord(string command)
+    {
+        var c = command.Trim();
+        if (c.Length == 0) return "a command";
+        var space = c.IndexOfAny(new[] { ' ', '\n', '|' });
+        return "`" + (space < 0 ? c : c[..space]) + "`";
+    }
+
+    private static string Clip(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
+
     internal static string DescribeTool(string name, JsonElement input)
     {
         string Field(string key) =>
@@ -197,7 +215,10 @@ public sealed class AgentTaskRunner
             "WebFetch" => $"Reading {Field("url")}",
             "Read" => $"Reading {Path.GetFileName(Field("file_path"))}",
             "Glob" or "Grep" => "Searching files",
-            "Bash" => "Running a command",
+            // Claude Code asks for a short description with each command: it says what the command is for.
+            "Bash" or "PowerShell" => Field("description") is { Length: > 0 } what
+                ? Sentence(what)
+                : "Running " + Clip(FirstWord(Field("command")), 40),
             "Write" or "Edit" => $"Editing {Path.GetFileName(Field("file_path"))}",
             "TodoWrite" => "Planning the steps",
             _ when name.StartsWith("mcp__", StringComparison.Ordinal) => $"Using {name.Split("__").Last().Replace('_', ' ')}",

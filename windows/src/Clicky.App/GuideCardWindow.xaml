@@ -40,6 +40,24 @@
             <TextBlock x:Name="DetailText" AutomationProperties.AutomationId="DetailText"
                        Margin="0,6,4,0" FontSize="13" TextWrapping="Wrap" LineHeight="19"
                        Foreground="{StaticResource TextSecondary}" Visibility="Collapsed" />
+            <!-- While Clicky studies the app: what it already did, oldest first, so the wait reads as work. -->
+            <ItemsControl x:Name="DoneList" AutomationProperties.AutomationId="PreparingDone" Margin="0,8,4,0"
+                          Visibility="Collapsed">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="✓" FontFamily="Segoe UI Symbol" FontSize="11" Margin="0,2,0,0"
+                                       Foreground="{StaticResource TextTertiary}" />
+                            <TextBlock Grid.Column="1" Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextTertiary}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <!-- Finished: rate the guide bottom left; Close stays bottom right. -->
             <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
@@ -49,6 +67,14 @@
                 <local:TurnReview x:Name="Review" Margin="-6,0,8,0" Visibility="Collapsed"
                                   VerticalAlignment="Top" Submitted="Review_Submitted" />
                 <StackPanel x:Name="Buttons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                    <!-- The whole guide in Clicky's panel: every step and its state, usage, replay. -->
+                    <Button x:Name="ExpandButton" AutomationProperties.AutomationId="GuideExpandButton"
+                            AutomationProperties.Name="Open in Clicky"
+                            Style="{StaticResource QuietButton}" Focusable="False" Padding="7,4" Margin="0,0,2,0"
+                            VerticalAlignment="Center" ToolTip="Open in Clicky: every step of this guide"
+                            Click="Expand_Click">
+                        <TextBlock Text="&#xE740;" FontFamily="{StaticResource IconFont}" FontSize="12" />
+                    </Button>
                     <Button x:Name="StopButton" AutomationProperties.AutomationId="StopButton"
                             Style="{StaticResource QuietButton}" Content="Stop" Focusable="False"
                             VerticalAlignment="Center" Click="Stop_Click" />

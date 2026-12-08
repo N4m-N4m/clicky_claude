@@ -209,12 +209,14 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Padding" Value="10,3" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Seg" CornerRadius="{StaticResource RadiusSmall}" Padding="10,3"
+                    <Border x:Name="Seg" CornerRadius="{StaticResource RadiusSmall}" Padding="{TemplateBinding Padding}"
                             Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
-                        <ContentPresenter VerticalAlignment="Center" />
+                        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -396,7 +398,7 @@
     </Style>
 
     <!--
-        Sidebar destination (Knowledge, Prompt, the Soon rows) and session rows share
+        Sidebar destination (Knowledge) and session rows share
         one row recipe: 32 high, 10 inset, selected = lifted fill + stroke, like Segment.
     -->
     <Style x:Key="NavItem" TargetType="RadioButton">
@@ -445,7 +447,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Row" Height="32" Padding="10,0" CornerRadius="{StaticResource RadiusControl}"
+                    <Border x:Name="Row" MinHeight="32" Padding="10,0" CornerRadius="{StaticResource RadiusControl}"
                             Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
                         <ContentPresenter VerticalAlignment="Center" />
                     </Border>

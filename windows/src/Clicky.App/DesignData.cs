@@ -117,6 +117,7 @@ public static class DesignData
 
     /// <summary>The Allow/Deny window asking to start an agent's plan.</summary>
     public static string PlanApproval() => "plan";
+    public static string PlanWithSkills() => "plan-skills";
 
     /// <summary>The guide card while the app is mapped once, before the first step.</summary>
     public static string GuidePreparing() => "guide-preparing";
@@ -127,6 +128,15 @@ public static class DesignData
     public static CompanionViewModel PanelEmpty() => new() { LlmModelDisplay = "panel-empty" };
     public static CompanionViewModel PanelSettings() => new() { LlmModelDisplay = "panel-settings" };
     public static CompanionViewModel PanelKnowledge() => new() { LlmModelDisplay = "panel-knowledge" };
+    public static CompanionViewModel PanelSettingsVoice() => new() { LlmModelDisplay = "panel-settings-voice" };
+    public static CompanionViewModel PanelSettingsShortcuts() => new() { LlmModelDisplay = "panel-settings-shortcuts" };
+    public static CompanionViewModel PanelSettingsSkills() => new() { LlmModelDisplay = "panel-settings-skills" };
+    public static CompanionViewModel PanelSettingsSharing() => new() { LlmModelDisplay = "panel-settings-sharing" };
+    public static CompanionViewModel PanelSettingsPrompt() => new() { LlmModelDisplay = "panel-settings-prompt" };
+    public static CompanionViewModel PanelSettingsGeneral() => new() { LlmModelDisplay = "panel-settings-general" };
+    public static CompanionViewModel PanelSearch() => new() { LlmModelDisplay = "panel-search-dependencies" };
+    public static CompanionViewModel PanelSearchNone() => new() { LlmModelDisplay = "panel-search-zebra" };
+    public static CompanionViewModel PanelFilterGuides() => new() { LlmModelDisplay = "panel-filter-guides" };
 
     /// <summary>
     /// A throwaway store with sessions across the day groups (the long title tests
@@ -162,12 +172,17 @@ public static class DesignData
         SessionTurn Ask(string q, string a) => new(clock, SessionTurnMode.Ask, q, a);
 
         Session(TimeSpan.FromDays(12), Ask("how do I export a gif from photoshop", "File, Export, Save for Web (Legacy). Pick GIF in the preset list."));
+        Session(TimeSpan.FromDays(5), new SessionTurn(clock, SessionTurnMode.Do, "@research what's new in .NET 10 for WPF",
+            "Fluent theme is now built in, plus faster startup and better high-DPI handling.",
+            Details: new TurnDetails(Usage: new Clicky.Api.TurnUsage(4_210, 2_380, 61_800, 12_400, 0.284m, 1))));
         Session(TimeSpan.FromDays(3), Ask("what does this excel error mean #SPILL!", "The formula wants to fill several cells and something is in the way. Clear the cells below it."));
         Session(TimeSpan.FromDays(1), new SessionTurn(clock, SessionTurnMode.Guide, "set up a pivot table for this sheet", null));
         Session(TimeSpan.FromHours(3), Ask("why does my build fail with the type or namespace name could not be found even though the project is referenced in the solution", "The reference is in the solution but not in this project. Right-click Dependencies, Add Project Reference, tick the project, rebuild."));
         Session(TimeSpan.FromMinutes(20),
-            Ask("why does my build say the type or namespace could not be found?", "That error means the compiler can't see the project that defines the type. Add a project reference, then rebuild."),
-            new SessionTurn(clock, SessionTurnMode.Do, "add the reference for me", "Added a reference from Clicky.App to Clicky.Overlay and rebuilt: 0 errors.", Rating: TurnRating.Good),
+            Ask("why does my build say the type or namespace could not be found?", "That error means the compiler can't see the project that defines the type. Add a project reference, then rebuild.")
+                with { Details = new TurnDetails(Usage: new Clicky.Api.TurnUsage(3, 182, 21_450, 0, 0.0184m, 1)) },
+            new SessionTurn(clock, SessionTurnMode.Do, "add the reference for me", "Added a reference from Clicky.App to Clicky.Overlay and rebuilt: 0 errors.", Rating: TurnRating.Good,
+                Details: new TurnDetails(Usage: new Clicky.Api.TurnUsage(1_204, 3_910, 148_300, 22_100, 0.512m, 1))),
             Ask("and where do I see the references?", "In Solution Explorer: expand the project, then Dependencies, then Projects. The one you just added is there."),
             // A guide that stopped partway: its plan shows which steps were done and where it ended.
             new SessionTurn(clock, SessionTurnMode.Guide, "show me how to set the startup project", "Guide stopped.",
@@ -180,7 +195,9 @@ public static class DesignData
                         "Choose Set as Startup Project",
                         "Press F5 to run it",
                     },
-                    Goal: "Set Clicky.App as the startup project and run it")));
+                    Goal: "Set Clicky.App as the startup project and run it",
+                    PlanningUsage: new Clicky.Api.TurnUsage(2_950, 610, 0, 4_800, 0.087m, 1),
+                    CheckingUsage: new Clicky.Api.TurnUsage(18_400, 940, 52_000, 6_100, 0.031m, 6))));
 
         if (empty) store.StartNew();
         return store;

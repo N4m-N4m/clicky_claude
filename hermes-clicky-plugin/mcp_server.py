@@ -11,6 +11,7 @@ Tools:
   inspect   read an app window's controls through UI Automation (background)
   control   press / fill / toggle / select a control without the mouse or keyboard
   plan      show the task's numbered steps in Clicky; the user starts it or not
+  guide     hand a "show me how" request to Clicky, which walks the user through it step by step
   approve   permission-prompt tool for Claude Code (--permission-prompt-tool)
 
 Safety is enforced here, not left to the model:
@@ -40,6 +41,8 @@ from .safety_policy import evaluate_safety_policy
 
 BridgeCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 AskUser = Callable[[str, str], tuple[bool, str]]
+AskPlan = Callable[..., tuple[bool, str, "list[str] | None"]]
+StartGuide = Callable[[str, bool], tuple[bool, str]]
 
 ACTION_TYPES = ("click", "doubleClick", "typeText", "hotkey", "openApplication", "openUrl", "focusWindow")
 
@@ -58,6 +61,13 @@ def pipe_name() -> str:
 def _send_to_clicky(request: dict[str, Any], pipe: str | None, retries: int,
                     allowed: str, denied: str, not_running: str) -> tuple[bool, str]:
     """One command over Clicky's pipe; (ok, message). Retries while every pipe instance is busy."""
+    ok, message, _ = _send_to_clicky_reply(request, pipe, retries, allowed, denied, not_running)
+    return ok, message
+
+
+def _send_to_clicky_reply(request: dict[str, Any], pipe: str | None, retries: int,
+                          allowed: str, denied: str, not_running: str) -> tuple[bool, str, dict[str, Any]]:
+    """Like _send_to_clicky, also returning Clicky's whole reply (a plan's approved skills)."""
     line = json.dumps(request) + "\n"
     last_error = ""
     for _ in range(retries):
@@ -72,14 +82,14 @@ def _send_to_clicky(request: dict[str, Any], pipe: str | None, retries: int,
                     reply += chunk
             data = json.loads(reply.decode("utf-8") or "{}")
             if data.get("ok"):
-                return True, allowed
-            return False, str(data.get("error") or denied)
+                return True, allowed, data
+            return False, str(data.get("error") or denied), data
         except FileNotFoundError:
-            return False, not_running
+            return False, not_running, {}
         except OSError as exc:  # all pipe instances busy: wait and retry
             last_error = str(exc)
             time.sleep(0.2)
-    return False, f"could not reach Clicky: {last_error}"
+    return False, f"could not reach Clicky: {last_error}", {}
 
 
 def ask_user_via_clicky(action: str, detail: str, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
@@ -89,11 +99,25 @@ def ask_user_via_clicky(action: str, detail: str, *, pipe: str | None = None, re
                            "Clicky is not running, so nobody can approve this action")
 
 
-def ask_plan_via_clicky(summary: str, steps: str, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
-    """Shows the plan in Clicky (Start task / Not now). Returns (started, message)."""
-    return _send_to_clicky({"command": "plan", "text": summary, "detail": steps}, pipe, retries,
-                           "started by the user", "the user did not start this plan",
-                           "Clicky is not running, so nobody can start this plan")
+def ask_plan_via_clicky(summary: str, steps: str, skills: list[str] | None = None, *, pipe: str | None = None,
+                        retries: int = 10) -> tuple[bool, str, list[str] | None]:
+    """Shows the plan in Clicky (Start task / Not now, a tick box per skill it names).
+    Returns (started, message, approved skills or None when the plan named none)."""
+    request: dict[str, Any] = {"command": "plan", "text": summary, "detail": steps}
+    if skills:
+        request["skills"] = skills
+    ok, message, data = _send_to_clicky_reply(request, pipe, retries,
+                                              "started by the user", "the user did not start this plan",
+                                              "Clicky is not running, so nobody can start this plan")
+    approved = data.get("skills")
+    return ok, message, ([str(s) for s in approved] if isinstance(approved, list) else (list(skills) if skills and ok else None))
+
+
+def start_guide_via_clicky(goal: str, speak: bool = False, *, pipe: str | None = None, retries: int = 10) -> tuple[bool, str]:
+    """Asks Clicky to run a step-by-step guide for goal. Returns (started, message)."""
+    return _send_to_clicky({"command": "guide", "text": goal, "speak": bool(speak)}, pipe, retries,
+                           "Clicky started the guide", "Clicky could not start the guide",
+                           "Clicky is not running, so it cannot guide the user")
 
 
 PLAN_REQUIRED = ("not done: no approved plan yet. first call plan with a one-line summary, the numbered "
@@ -199,10 +223,12 @@ class ClickyMcp:
     """The tool logic, independent of the MCP transport so it can be tested."""
 
     def __init__(self, bridge_call: BridgeCall | None = None, ask_user: AskUser | None = None,
-                 ask_plan: AskUser | None = None, require_plan: bool | None = None):
+                 ask_plan: AskPlan | None = None, require_plan: bool | None = None,
+                 start_guide: StartGuide | None = None):
         self._bridge = bridge_call or _default_bridge_call
         self._ask_user = ask_user or ask_user_via_clicky
         self._ask_plan = ask_plan or ask_plan_via_clicky
+        self._start_guide = start_guide or start_guide_via_clicky
         self._require_plan = plan_required() if require_plan is None else require_plan
         self._plan_started = False
         # element id -> (name, control type) from the last inspect, so control
@@ -259,17 +285,42 @@ class ClickyMcp:
 
     # -- plan -------------------------------------------------------------
 
-    def plan(self, summary: str, steps: list[str], size: str = "") -> str:
+    def plan(self, summary: str, steps: list[str], size: str = "", skills: list[str] | None = None) -> str:
         """Shows the plan in Clicky; once started, changing tools may run."""
         steps = [s for s in (steps or []) if s and s.strip()]
         if not summary.strip() or not steps:
             return "a plan needs a one-line summary and at least one step"
-        started, message = self._ask_plan(summary.strip(), format_plan(steps, size))
+        named = [s.strip() for s in (skills or []) if s and s.strip()]
+        answer = (self._ask_plan(summary.strip(), format_plan(steps, size), named) if named
+                  else self._ask_plan(summary.strip(), format_plan(steps, size)))
+        started, message = answer[0], answer[1]
+        approved = answer[2] if len(answer) > 2 else None
         if not started:
             return (f"not started: {message}. do not change anything; finish by telling the user what "
                     "you would have done and that they can ask again.")
         self._plan_started = True
-        return "started: the user approved this plan. do the steps; each action may still ask to be allowed."
+        out = "started: the user approved this plan. do the steps; each action may still ask to be allowed."
+        if named:
+            approved = approved if approved is not None else named
+            declined = [s for s in named if s not in approved]
+            if approved:
+                out += " skills approved: " + ", ".join(approved) + "."
+            if declined:
+                out += " do not use these skills (the user said no): " + ", ".join(declined) + "."
+        return out
+
+    # -- guide --------------------------------------------------------------
+
+    def guide(self, goal: str, speak: bool = False) -> str:
+        """Hands a "show me how" request to Clicky, which runs its step-by-step guide."""
+        if not goal or not goal.strip():
+            return "a guide needs the goal: what the user wants to do, in one self-contained sentence"
+        started, message = self._start_guide(goal.strip(), bool(speak))
+        if not started:
+            return f"no guide: {message}."
+        return ("guide started: Clicky now shows the steps on screen, checks each one as the user does it and "
+                "rewrites the plan when something goes differently. do not point, click or explain the steps "
+                "yourself meanwhile; tell the user to follow Clicky's card.")
 
     def _needs_plan(self) -> bool:
         return self._require_plan and not self._plan_started
@@ -416,6 +467,14 @@ class ClickyMcp:
         return json.dumps({"behavior": "deny", "message": message})
 
 
+SERVER_INSTRUCTIONS = """Clicky is the user's desktop companion: it can see their screen, point at things and
+guide them. When the user wants to be shown how to do something in an app (show me, walk me
+through, teach me, demo, showcase), hand it to Clicky with the guide tool instead of pointing
+or clicking yourself: Clicky's guide shows each step on a card, points at it and checks the
+user did it. Use point only to show where a single thing is, and act/control only to do the
+work for the user."""
+
+
 def summarize_tool_use(tool_name: str, tool_input: dict[str, Any]) -> str:
     def clip(value: Any, limit: int = 160) -> str:
         text = str(value)
@@ -437,7 +496,7 @@ def build_server(core: ClickyMcp | None = None):
     from mcp.server.fastmcp import FastMCP, Image
 
     core = core or ClickyMcp()
-    server = FastMCP("clicky")
+    server = FastMCP("clicky", instructions=SERVER_INSTRUCTIONS)
 
     @server.tool()
     def look(all_screens: bool = False) -> list:
@@ -454,8 +513,22 @@ def build_server(core: ClickyMcp | None = None):
     @server.tool()
     def point(x: int, y: int, screen: int = 1, label: str = "") -> str:
         """Fly Clicky's blue cursor to pixel (x, y) of a screenshot from look, to show
-        the user where something is. Does not click."""
+        the user where one thing is. Does not click. To show the user how to do something
+        (several steps, a demo, a walkthrough), use guide instead."""
         return core.point(x, y, screen, label)
+
+    @server.tool()
+    def guide(goal: str, speak: bool = False) -> str:
+        """Hand the user over to Clicky for a step-by-step guide. Use this whenever the user
+        asks you to show, demonstrate, walk them through, teach or showcase how to do
+        something in an app on their screen ("show me how to…", "showcase this with
+        clicky"): Clicky plans the steps, shows one at a time on its card, points at each
+        target and checks that the user did it. goal = what the user wants to get done, one
+        self-contained sentence naming the app and the result (e.g. "In Blender, add a
+        bevel modifier to the selected cube and set its width to 0.1 m"). speak = read
+        the steps aloud. Returns once the guide is running; don't point or explain the
+        steps yourself afterwards."""
+        return core.guide(goal, speak)
 
     @server.tool()
     def act(action_type: str, target: str = "", text: str = "", keys: list[str] | None = None,
@@ -496,12 +569,14 @@ def build_server(core: ClickyMcp | None = None):
         return core.control(element, action, value, reason)
 
     @server.tool()
-    def plan(summary: str, steps: list[str], size: str = "") -> str:
+    def plan(summary: str, steps: list[str], size: str = "", skills: list[str] | None = None) -> str:
         """Show the user your plan before changing anything: summary = the task in one line,
         steps = what you will do, in order, in plain words, size = how big it is ("small: a few
-        clicks", "large: edits 12 files"). The user starts it or not in Clicky. Until a plan is
-        started, act, control and other changing tools are refused when Clicky requires a plan."""
-        return core.plan(summary, steps, size)
+        clicks", "large: edits 12 files"), skills = the user's skills you want to use for it (names).
+        The user starts it or not in Clicky, and may untick skills; the answer lists the approved
+        ones. Until a plan is started, act, control and other changing tools are refused when
+        Clicky requires a plan."""
+        return core.plan(summary, steps, size, skills)
 
     @server.tool()
     def approve(tool_name: str, input: dict, tool_use_id: str = "") -> str:

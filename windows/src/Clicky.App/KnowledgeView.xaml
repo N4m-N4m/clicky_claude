@@ -38,6 +38,19 @@
 
             <DockPanel x:Name="FilesPane">
                 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                    <!-- New: a behaviour note, a scripts folder or any folder, in the selected app's folder. -->
+                    <Button x:Name="NewButton" Content="New…" Style="{StaticResource QuietButton}" Margin="0,0,4,0"
+                            AutomationProperties.AutomationId="NewKnowledgeItem" Click="New_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource ClickyMenu}">
+                                <MenuItem x:Name="NewBehaviourItem" Style="{StaticResource ClickyMenuItem}" Header="Behaviour note"
+                                          Click="NewBehaviour_Click" />
+                                <MenuItem x:Name="NewScriptsItem" Style="{StaticResource ClickyMenuItem}" Header="Scripts folder"
+                                          Click="NewScripts_Click" />
+                                <MenuItem Style="{StaticResource ClickyMenuItem}" Header="Folder" Click="NewFolder_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <Button Content="Refresh" Style="{StaticResource QuietButton}" Margin="0,0,4,0" Click="Refresh_Click" />
                     <Button x:Name="RemoveButton" Content="Remove" Style="{StaticResource QuietButton}"
                             IsEnabled="False" Click="Remove_Click" />
@@ -71,10 +84,29 @@
             <!-- Nothing yet: say what to put here; otherwise the selected file. -->
             <TextBlock x:Name="EmptyText" Grid.ColumnSpan="3" Style="{StaticResource Hint}" FontSize="13" MaxWidth="360"
                        HorizontalAlignment="Left" VerticalAlignment="Top"
-                       Text="Add Markdown or text notes, like course material, docs or your own cheat sheets. Claude reads them with every question; notes about an app go in its folder, made the first time Clicky guides you in it." />
-            <TextBox x:Name="PreviewBox" Grid.Column="2" Style="{StaticResource CodeField}" IsReadOnly="True"
-                     AcceptsReturn="True" TextWrapping="Wrap" Visibility="Collapsed"
-                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" />
+                       Text="Add Markdown or text notes, like course material, docs or your own cheat sheets. Claude reads them with every question; notes about an app go in its folder, made the first time Clicky guides you in it, with behaviour notes and scripts in their own folders." />
+            <!-- The selected file, editable when it is the user's; Save and Share sit with it. -->
+            <DockPanel x:Name="FilePane" Grid.Column="2" Visibility="Collapsed">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="FileStatus" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="KnowledgeFileStatus" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="ShareButton" Style="{StaticResource QuietButton}" Margin="8,0,0,0" Visibility="Collapsed"
+                                AutomationProperties.AutomationId="ShareAppKnowledge" Click="Share_Click" />
+                        <Button x:Name="SaveFileButton" Content="Save" Style="{StaticResource SoftButton}" Margin="8,0,0,0"
+                                Visibility="Collapsed" AutomationProperties.AutomationId="SaveKnowledgeFile" Click="SaveFile_Click" />
+                    </StackPanel>
+                </Grid>
+                <TextBox x:Name="PreviewBox" Style="{StaticResource CodeField}"
+                         AutomationProperties.AutomationId="KnowledgeFileText"
+                         AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         TextChanged="PreviewBox_TextChanged" />
+            </DockPanel>
         </Grid>
     </Grid>
 </UserControl>

@@ -24,6 +24,18 @@ public sealed class AgentWorkspace
     private readonly string _searchFrom;
 
     public string Root { get; }
+
+    /// <summary>The user's skills tasks may use (set by the app from Settings); null = none.</summary>
+    public Func<IReadOnlyList<ClaudeSkill>>? EnabledSkills { get; set; }
+
+    /// <summary>Whether a task names the skills it wants in its plan and waits for approval (Settings).</summary>
+    public Func<bool>? AskBeforeUsingSkills { get; set; }
+
+    private IReadOnlyList<ClaudeSkill> Skills()
+    {
+        try { return EnabledSkills?.Invoke() ?? Array.Empty<ClaudeSkill>(); }
+        catch (Exception ex) { DebugLog.Write("[SKILLS] could not list skills", ex); return Array.Empty<ClaudeSkill>(); }
+    }
     public string AgentsDirectory => Path.Combine(Root, ".claude", "agents");
     public string McpConfigPath => Path.Combine(Root, "clicky.mcp.json");
 
@@ -38,7 +50,8 @@ public sealed class AgentWorkspace
         Before you change anything (act, control, Bash, writing files, an app's MCP tool that changes
         something), call clicky `plan` once: a one-line summary of the task, the numbered steps you will
         take in plain words, and its size ("small: a few clicks", "medium: about 10 steps", "large: many
-        files"). Look around first with look, windows and inspect so the plan is concrete. Wait for its
+        files"), plus `skills`: the user's skills (listed below, when there are any) the task would use.
+        Look around first with look, windows and inspect so the plan is concrete. Wait for its
         answer: when the user doesn't start it, stop and say what you would have done. If the work turns
         out to need much more than the approved plan, call plan again with the new steps.
         """;
@@ -56,6 +69,8 @@ public sealed class AgentWorkspace
         WriteIfMissing(Path.Combine(Root, "CLAUDE.md"), ClaudeMd);
         foreach (var (name, body) in StarterAgents)
             WriteIfMissing(Path.Combine(AgentsDirectory, name + ".md"), body);
+        if (EnabledSkills is not null)
+            ClaudeSkills.Link(Root, Skills());
 
         var servers = new Dictionary<string, object>();
         McpScriptPath = FindMcpScript();
@@ -103,9 +118,17 @@ public sealed class AgentWorkspace
 
     /// <summary>
     /// Added to every agent's system prompt (Clicky owns this; CLAUDE.md stays the
-    /// user's). Tells the agent which route to take into an app, best first.
+    /// user's). Tells the agent which route to take into an app, best first, and which of the
+    /// user's skills it has. <paramref name="planned"/>: the task shows a plan first, so skills
+    /// are named there and used only when approved (when Settings say to ask).
     /// </summary>
-    public string SystemPromptAddition()
+    public string SystemPromptAddition(bool planned = false)
+    {
+        var skills = ClaudeSkills.PromptFor(Skills(), askFirst: planned && AskBeforeUsingSkills?.Invoke() != false);
+        return RoutesPrompt() + (skills.Length > 0 ? Environment.NewLine + skills : "");
+    }
+
+    private string RoutesPrompt()
     {
         var servers = McpServerNames.Count > 0
             ? "The user's MCP servers available to you: " + string.Join(", ", McpServerNames) + "."

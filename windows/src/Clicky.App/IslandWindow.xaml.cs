@@ -5,13 +5,14 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Clicky.Companion;
 using Clicky.Overlay;
 
 namespace Clicky.App;
 
 /// <summary>A page of the island's full panel.</summary>
-public enum PanelPage { Chat, Settings, Knowledge, Prompt }
+public enum PanelPage { Chat, Settings, Knowledge }
 
 /// <summary>
 /// Clicky's dynamic island: one glass surface at the top of the screen that
@@ -163,7 +164,7 @@ public partial class IslandWindow : Window, IReportState, ICopySource
                 SettingsFactory = () => new SettingsViewModel(new SecretsStore(), new SettingsStore());
                 _page = design switch
                 {
-                    "panel-settings" => PanelPage.Settings,
+                    _ when design.StartsWith("panel-settings", StringComparison.Ordinal) => PanelPage.Settings,
                     "panel-knowledge" => PanelPage.Knowledge,
                     _ => PanelPage.Chat,
                 };
@@ -172,7 +173,15 @@ public partial class IslandWindow : Window, IReportState, ICopySource
                     SettingsPage.Load(SettingsFactory(), vm);
                     var accounts = DesignData.SampleAccounts();
                     SettingsPage.ShowAccounts(accounts, null);
+                    // "panel-settings-voice" etc. render one category.
+                    if (design.Length > "panel-settings-".Length &&
+                        Enum.TryParse<SettingsView.SettingsCategory>(design["panel-settings-".Length..], ignoreCase: true, out var category))
+                        SettingsPage.ShowCategory(category);
                 }
+                // "panel-search-<words>" / "panel-filter-guides": the sidebar finding a chat.
+                if (design.StartsWith("panel-search-", StringComparison.Ordinal))
+                    SessionSearch.Text = design["panel-search-".Length..];
+                if (design == "panel-filter-guides") FilterGuides.IsChecked = true;
             }
             else
             {
@@ -202,7 +211,6 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         _viewModel = viewModel;
         DataContext = viewModel;
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4 };
-        MasterPromptBox.Text = CompanionManager.StructuredPointingSystemPrompt;
 
         // Without a speech service there is nothing to toggle.
         SpeechAvailable = speechAvailable;
@@ -603,7 +611,6 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         SessionPage.Visibility = Show(_panelLayout && page == PanelPage.Chat);
         SettingsPage.Visibility = Show(_panelLayout && page == PanelPage.Settings);
         KnowledgePage.Visibility = Show(_panelLayout && page == PanelPage.Knowledge);
-        PromptPage.Visibility = Show(_panelLayout && page == PanelPage.Prompt);
 
         // The prompt belongs to the conversation; library and settings pages don't send anything.
         var composer = Show(page == PanelPage.Chat);
@@ -614,7 +621,6 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         {
             PanelPage.Settings => _firstRun ? "Welcome to Clicky Claude" : "Settings",
             PanelPage.Knowledge => "Knowledge",
-            PanelPage.Prompt => "Prompt",
             _ => _sessions?.Current?.Title is { Length: > 0 } title ? title : "New chat",
         };
 
@@ -625,7 +631,6 @@ public partial class IslandWindow : Window, IReportState, ICopySource
             : null;
         SettingsButton.IsChecked = page == PanelPage.Settings;
         KnowledgeNav.IsChecked = page == PanelPage.Knowledge;
-        PromptNav.IsChecked = page == PanelPage.Prompt;
         _syncingNav = false;
     }
 
@@ -634,6 +639,8 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         var locked = _firstRun;
         SessionsList.IsEnabled = !locked;
         NewChatButton.IsEnabled = !locked;
+        SessionSearch.IsEnabled = !locked;
+        SessionFilters.IsEnabled = !locked;
         LibraryNav.IsEnabled = !locked;
         SettingsButton.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
         CollapseButton.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
@@ -665,14 +672,27 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         }
 
         var now = DateTimeOffset.Now;
-        var items = _sessions.List().Select(s => new SessionListItem(s.Id, s.Title, s.DayGroup(now))).ToList();
+        var query = SessionSearch.Text.Trim();
+        var items = _sessions.Find(query, _sessionFilter)
+            .Select(m => new SessionListItem(m.Session.Id, m.Session.Title, m.Session.DayGroup(now), m.Session.MainKind, m.Snippet))
+            .ToList();
         var view = new ListCollectionView(items);
         view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SessionListItem.Group)));
 
         _sessionItems = items;
         _syncingNav = true;
         SessionsList.ItemsSource = view;
+        SessionsList.SelectedItem = _page == PanelPage.Chat
+            ? items.FirstOrDefault(i => i.Id == _sessions.Current?.Id)
+            : null;
         _syncingNav = false;
+
+        // Say why the list is empty when a search or filter hides everything.
+        var filtered = query.Length > 0 || _sessionFilter != SessionKinds.None;
+        NoSessionsText.Visibility = items.Count == 0 && filtered ? Visibility.Visible : Visibility.Collapsed;
+        NoSessionsText.Text = query.Length > 0
+            ? $"No {FilterNoun()} with “{query}”."
+            : $"No {FilterNoun()} yet.";
 
         SessionContent.ShowSession(_sessions.Current, _viewModel.PushToTalkShortcutDisplay);
         UpdateCardReview();
@@ -739,7 +759,90 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         PromptInput.Focus();
     }
 
-    private sealed record SessionListItem(string Id, string Title, string Group);
+    // ===== Finding a chat: search and kind filters =====
+
+    private SessionKinds _sessionFilter = SessionKinds.None;
+
+    private string FilterNoun() => _sessionFilter switch
+    {
+        SessionKinds.Task => "chats with tasks",
+        SessionKinds.Guide => "chats with guides",
+        SessionKinds.Agent => "chats with agents",
+        _ => "chats",
+    };
+
+    private void SessionFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        _sessionFilter = sender == FilterTasks ? SessionKinds.Task
+            : sender == FilterGuides ? SessionKinds.Guide
+            : sender == FilterAgents ? SessionKinds.Agent
+            : SessionKinds.None;
+        if (IsLoaded) RefreshSessions();
+    }
+
+    private readonly DispatcherTimer _searchDelay = new() { Interval = TimeSpan.FromMilliseconds(180) };
+
+    private void SessionSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var empty = SessionSearch.Text.Length == 0;
+        SessionSearchHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchButton.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        // Searching reads every saved chat: wait for a pause in typing.
+        _searchDelay.Stop();
+        _searchDelay.Tick -= OnSearchDelay;
+        _searchDelay.Tick += OnSearchDelay;
+        _searchDelay.Start();
+    }
+
+    private void OnSearchDelay(object? sender, EventArgs e)
+    {
+        _searchDelay.Stop();
+        RefreshSessions();
+    }
+
+    private void SessionSearch_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && SessionSearch.Text.Length > 0)
+        {
+            SessionSearch.Clear();
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Down or Key.Enter && SessionsList.Items.Count > 0)
+        {
+            // Into the results with the keyboard; Enter opens the first one.
+            SessionsList.Focus();
+            if (e.Key == Key.Enter) SessionsList.SelectedIndex = 0;
+            e.Handled = true;
+        }
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SessionSearch.Clear();
+        SessionSearch.Focus();
+    }
+
+    /// <summary>A row in the sidebar: the chat, its icon, and where a search found it.</summary>
+    private sealed record SessionListItem(string Id, string Title, string Group, SessionKinds Kind = SessionKinds.None, string? Snippet = null)
+    {
+        public string Icon => Kind switch
+        {
+            SessionKinds.Agent => "",
+            SessionKinds.Task => "",
+            SessionKinds.Guide => "",
+            _ => "",
+        };
+
+        public string KindName => Kind switch
+        {
+            SessionKinds.Agent => "Has work handed to an @agent",
+            SessionKinds.Task => "Has a task Claude did",
+            SessionKinds.Guide => "Has a step-by-step guide",
+            _ => "Chat",
+        };
+
+        public bool HasSnippet => !string.IsNullOrEmpty(Snippet);
+    }
     private List<SessionListItem> _sessionItems = new();
 
     // ===== Render loop: runs only while something moves =====
@@ -1000,7 +1103,6 @@ public partial class IslandWindow : Window, IReportState, ICopySource
     {
         if (_syncingNav) return;
         if (ReferenceEquals(sender, KnowledgeNav)) ShowPage(PanelPage.Knowledge);
-        else if (ReferenceEquals(sender, PromptNav)) ShowPage(PanelPage.Prompt);
     }
 
     private void Quit_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();

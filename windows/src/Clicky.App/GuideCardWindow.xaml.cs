@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
+using Clicky.Companion;
 
 namespace Clicky.App;
 
@@ -20,6 +21,7 @@ public partial class GuideCardWindow : Window, IReportState
     }
 
     public event Action? SkipRequested;
+    public event Action? ExpandRequested;
     public event Action? StopRequested;
 
     /// <summary>Design-time only.</summary>
@@ -34,7 +36,10 @@ public partial class GuideCardWindow : Window, IReportState
             if (e.NewValue as string == "guide-preparing")
             {
                 StepText.Text = "Guide";
-                ShowPreparing("Getting to know InDesign first: Reading the controls of Poster1.indd");
+                ShowPreparing(AppMapper.Progress("InDesign", "Reading the controls of Poster1.indd",
+                    "Checking whether InDesign has a scripting API before reading its menus.",
+                    new[] { "Checking which apps are open", "Looking at your screen", "Searching the web for “InDesign UXP scripting”" },
+                    TimeSpan.FromSeconds(48)));
             }
         };
     }
@@ -112,7 +117,7 @@ public partial class GuideCardWindow : Window, IReportState
         if (!IsVisible || PresentationSource.FromVisual(this) is null) return;
         var physical = ClickyWindows.CursorPosition();
         var pointer = PointFromScreen(new Point(physical.X, physical.Y));
-        var controls = new FrameworkElement[] { StopButton, SkipButton, Review, Grip, Header }
+        var controls = new FrameworkElement[] { ExpandButton, StopButton, SkipButton, Review, Grip, Header }
             .Where(c => c.IsVisible)
             .Select(BoundsOf);
         var typing = Review.IsVisible && Review.IsKeyboardFocusWithin;
@@ -188,24 +193,55 @@ public partial class GuideCardWindow : Window, IReportState
         InstructionText.Text = instruction;
         DetailText.Text = detail ?? "";
         DetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
+        DoneList.Visibility = Visibility.Collapsed;
         KeepInPlace();
     }
 
     public void ShowStatus(string status) => StatusText.Text = status;
 
     /// <summary>
-    /// Before the first step (mapping the app once): the main line says what is happening and
-    /// the line under it what the agent is doing right now, so a wait of a minute or two reads as progress.
+    /// Before the first step (mapping the app once): the main line says what is happening, the
+    /// line under it what the agent is doing right now (and why, in its own words), then what it
+    /// already did, so a wait of a minute or two reads as progress. The status shows the time
+    /// it has taken so far. The text is <see cref="AppMapper.Progress"/>'s; a plain line works too.
     /// </summary>
     public void ShowPreparing(string text)
     {
-        var split = text.IndexOf(": ", StringComparison.Ordinal);
-        InstructionText.Text = split < 0 ? text : text[..split];
-        DetailText.Text = split < 0 ? "" : text[(split + 2)..];
-        DetailText.Visibility = split < 0 ? Visibility.Collapsed : Visibility.Visible;
-        StatusText.Text = "Preparing…";
+        var view = PreparingView.Parse(text);
+        InstructionText.Text = view.Title;
+        DetailText.Text = view.Detail;
+        DetailText.Visibility = view.Detail.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        DoneList.ItemsSource = view.Done;
+        DoneList.Visibility = view.Done.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        StatusText.Text = view.Elapsed is { Length: > 0 } elapsed ? $"Preparing · {elapsed}" : "Preparing…";
         SkipButton.Visibility = Visibility.Collapsed; // nothing to skip before the first step
         KeepInPlace();
+    }
+
+    /// <summary>
+    /// <see cref="ShowPreparing"/>'s text in parts: "Title: doing now", then lines starting with
+    /// "why " (the agent's words), "done " (finished actions) and "time " (elapsed).
+    /// </summary>
+    internal sealed record PreparingView(string Title, string Detail, IReadOnlyList<string> Done, string? Elapsed)
+    {
+        public static PreparingView Parse(string text)
+        {
+            var lines = text.ReplaceLineEndings("\n").Split('\n');
+            var first = lines[0];
+            var split = first.IndexOf(": ", StringComparison.Ordinal);
+            var title = split < 0 ? first : first[..split];
+            var now = split < 0 ? "" : first[(split + 2)..];
+            string? why = null, elapsed = null;
+            var done = new List<string>();
+            foreach (var line in lines.Skip(1))
+            {
+                if (line.StartsWith("why ", StringComparison.Ordinal)) why = line[4..];
+                else if (line.StartsWith("done ", StringComparison.Ordinal)) done.Add(line[5..]);
+                else if (line.StartsWith("time ", StringComparison.Ordinal)) elapsed = line[5..];
+            }
+            var detail = why is { Length: > 0 } ? (now.Length > 0 ? now + Environment.NewLine + why : why) : now;
+            return new PreparingView(title, detail, done, elapsed);
+        }
     }
 
     public void ShowFinished(string message, bool success)
@@ -215,6 +251,7 @@ public partial class GuideCardWindow : Window, IReportState
         StatusText.Text = "";
         InstructionText.Text = message;
         DetailText.Visibility = Visibility.Collapsed;
+        DoneList.Visibility = Visibility.Collapsed;
         SkipButton.Visibility = Visibility.Collapsed;
         StopButton.Content = "Close";
         // The guide no longer needs the user's input elsewhere, so the card may take
@@ -246,5 +283,6 @@ public partial class GuideCardWindow : Window, IReportState
     }
 
     private void Skip_Click(object sender, RoutedEventArgs e) => SkipRequested?.Invoke();
+    private void Expand_Click(object sender, RoutedEventArgs e) => ExpandRequested?.Invoke();
     private void Stop_Click(object sender, RoutedEventArgs e) => StopRequested?.Invoke();
 }

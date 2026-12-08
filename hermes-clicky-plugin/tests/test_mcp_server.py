@@ -258,5 +258,37 @@ class ClickyMcpTests(unittest.TestCase):
         self.assertIn("done", core.act("typeText", text="hi", reason="greet"))
 
 
+    # -- skills in the plan --------------------------------------------------
+
+    def test_plan_passes_skills_and_names_the_ones_the_user_declined(self):
+        asked = []
+
+        def planner(summary, steps, skills=None):
+            asked.append(skills)
+            return True, "started by the user", ["image-gen"]
+
+        core = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True), ask_plan=planner, require_plan=True)
+        result = core.plan("Make a poster", ["Draft it", "Render it"], "small", ["image-gen", "blender-addon-dev"])
+        self.assertEqual(asked, [["image-gen", "blender-addon-dev"]])
+        self.assertIn("skills approved: image-gen", result)
+        self.assertIn("do not use these skills (the user said no): blender-addon-dev", result)
+
+    # -- guide hand-over -----------------------------------------------------
+
+    def test_guide_hands_the_goal_to_clicky(self):
+        started = []
+        core = mcp_server.ClickyMcp(FakeBridge(), FakeUser(True),
+                                    start_guide=lambda goal, speak: (started.append((goal, speak)) or (True, "ok")))
+        result = core.guide("  In Blender, add a bevel to the cube  ", speak=True)
+        self.assertEqual(started, [("In Blender, add a bevel to the cube", True)])
+        self.assertIn("guide started", result)
+        self.assertIn("needs the goal", core.guide(" "))
+
+    def test_guide_reports_when_clicky_is_not_running(self):
+        started, message = mcp_server.start_guide_via_clicky("x", pipe=r"\.\pipe\clicky-test-nobody-home")
+        self.assertFalse(started)
+        self.assertIn("not running", message)
+
+
 if __name__ == "__main__":
     unittest.main()

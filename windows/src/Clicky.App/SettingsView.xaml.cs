@@ -27,6 +27,61 @@ public partial class SettingsView : UserControl
         // Don't inherit the island's view model: these bindings are for SettingsViewModel only.
         DataContext = null;
         VersionText.Text = $"Clicky Claude {VersionInfo.Current}";
+        BasePromptBox.Text = CompanionManager.StructuredPointingSystemPrompt;
+        ShowCategory(SettingsCategory.Model);
+    }
+
+    /// <summary>The settings categories, in the order of the bar.</summary>
+    public enum SettingsCategory { Model, Voice, Shortcuts, Skills, Sharing, Prompt, General }
+
+    private bool _syncingCategory;
+
+    /// <summary>Shows one category (the bar's selection follows).</summary>
+    public void ShowCategory(SettingsCategory category)
+    {
+        _syncingCategory = true;
+        foreach (var (tab, page, which) in Categories())
+        {
+            tab.IsChecked = which == category;
+            page.Visibility = which == category ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _syncingCategory = false;
+        Scroller.ScrollToTop();
+        if (category == SettingsCategory.Skills) _viewModel?.RefreshSkills();
+    }
+
+    public SettingsCategory CurrentCategory =>
+        Categories().FirstOrDefault(c => c.Page.Visibility == Visibility.Visible).Which;
+
+    private IEnumerable<(System.Windows.Controls.Primitives.ToggleButton Tab, FrameworkElement Page, SettingsCategory Which)> Categories()
+    {
+        yield return (ModelTab, ModelCategory, SettingsCategory.Model);
+        yield return (VoiceTab, VoiceCategory, SettingsCategory.Voice);
+        yield return (ShortcutsTab, ShortcutsCategory, SettingsCategory.Shortcuts);
+        yield return (SkillsTab, SkillsCategory, SettingsCategory.Skills);
+        yield return (KnowledgeTab, KnowledgeCategory, SettingsCategory.Sharing);
+        yield return (PromptTab, PromptCategory, SettingsCategory.Prompt);
+        yield return (GeneralTab, GeneralCategory, SettingsCategory.General);
+    }
+
+    private void Category_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingCategory) return;
+        var picked = Categories().FirstOrDefault(c => ReferenceEquals(c.Tab, sender));
+        if (picked.Tab is not null) ShowCategory(picked.Which);
+    }
+
+    private void OpenSkillsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(ClaudeSkills.DefaultRoot);
+            Process.Start(new ProcessStartInfo("explorer.exe", ClaudeSkills.DefaultRoot) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            DebugLog.Write("[SETTINGS] could not open the skills folder", ex);
+        }
     }
 
     /// <summary>Shows <paramref name="viewModel"/>; <paramref name="access"/> feeds the read-only Access rows.</summary>
@@ -51,6 +106,7 @@ public partial class SettingsView : UserControl
         SavedText.BeginAnimation(OpacityProperty, null);
         SavedText.Opacity = 0;
         Scroller.ScrollToTop();
+        if (firstRun) ShowCategory(SettingsCategory.Model);
         UpdateSavedKeyVisibility();
         UpdateTestButtonStates();
         if (firstRun) _viewModel.ValidateRequiredFields();
@@ -194,6 +250,16 @@ public partial class SettingsView : UserControl
         if (_viewModel is null) return;
         ApplyTestState(AssemblyAiTestBtn, _viewModel.AssemblyAiTestState, _viewModel.AssemblyAiTestError);
         ApplyTestState(ElevenLabsTestBtn, _viewModel.ElevenLabsTestState, _viewModel.ElevenLabsTestError);
+        // A failed test says why under the key, not only in the button's tooltip.
+        ShowTestError(AssemblyAiTestError, _viewModel.AssemblyAiTestState, _viewModel.AssemblyAiTestError);
+        ShowTestError(ElevenLabsTestError, _viewModel.ElevenLabsTestState, _viewModel.ElevenLabsTestError);
+    }
+
+    private static void ShowTestError(TextBlock line, TestState state, string? error)
+    {
+        var show = state == TestState.Failure && !string.IsNullOrWhiteSpace(error);
+        line.Text = show ? error : "";
+        line.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyTestState(Button btn, TestState state, string? errorMessage)

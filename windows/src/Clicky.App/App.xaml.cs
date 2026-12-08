@@ -155,7 +155,16 @@ public partial class App : Application
         };
 
         // Agent tasks ("Do" mode, voice "task ...", --task): one claude -p per task.
-        _agentWorkspace = new AgentWorkspace();
+        _agentWorkspace = new AgentWorkspace
+        {
+            // The user's Claude skills (Settings → Skills): turned-off ones never reach a task.
+            EnabledSkills = () =>
+            {
+                var off = new HashSet<string>(_settingsStore?.DisabledSkills ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+                return ClaudeSkills.Discover().Where(s => !off.Contains(s.Name)).ToList();
+            },
+            AskBeforeUsingSkills = () => _settingsStore?.AskBeforeUsingSkills != false,
+        };
         _agentWorkspace.Prepare();
         _agentTasks = new AgentTaskManager(
             new AgentTaskRunner(),
@@ -205,6 +214,7 @@ public partial class App : Application
             Dispatcher.InvokeAsync(() => _promptBox?.OpenPanel(PanelPage.Chat), DispatcherPriority.Loaded);
 
         // Install the global push-to-talk hook on the dispatcher thread.
+        _companionViewModel!.PushToTalkShortcut = _settingsStore!.PushToTalkChord;
         _pushToTalkHook = new GlobalPushToTalkHook(_companionViewModel!.PushToTalkShortcut)
         {
             RightWinOpensPrompt = _settingsStore!.RightWinOpensPrompt,
@@ -233,7 +243,7 @@ public partial class App : Application
         BuildAndStartCompanionManager();
 
         // Listen for commands from other launches, launchers and scheduled jobs.
-        _commandChannel = new ClickyCommandChannel(HandleCommandAsync);
+        _commandChannel = ClickyCommandChannel.WithReplies(HandleCommandReplyAsync);
         _commandChannel.Start();
         if (_startupCommand is { } startupCommand)
             Dispatcher.InvokeAsync(() => HandleCommandAsync(startupCommand), DispatcherPriority.ApplicationIdle);
@@ -327,7 +337,8 @@ public partial class App : Application
     {
         SetUpClaudeAccounts();
         _sessions = new SessionStore();
-        _sessionRecorder = new SessionRecorder(_companionViewModel!, _sessions, ClickyWindows.WorkingApp, CurrentTaskDetails);
+        _sessionRecorder = new SessionRecorder(_companionViewModel!, _sessions, ClickyWindows.WorkingApp, CurrentTaskDetails,
+            () => _companionManager?.ChatUsage ?? TurnUsage.None);
         _sessions.CurrentSwitched += (_, _) => OnCurrentSessionSwitched();
         // Guides and tasks finish after their turn is recorded: Claude's memory picks
         // up how they ended, so "continue this guide" or "do the rest" makes sense.
@@ -351,6 +362,31 @@ public partial class App : Application
         _promptBox.MarksDiscarded += () => _markup?.Clear();
         // Tasks the user starts show their plan for approval before anything changes.
         _promptBox.TaskSubmitted += text => _agentTasks?.Start(text, requirePlan: !_nextTaskUnattended);
+        _promptBox.KnowledgePage.ShareRepository = () => _settingsStore?.KnowledgeShareRepo ?? "";
+        SyncSharedKnowledge();
+    }
+
+    private string? _syncedRepository;
+
+    /// <summary>
+    /// Gets what others shared about apps (Settings → Sharing) in the background: at startup and
+    /// when the repository changes. Never blocks or fails the app; the result goes to the log.
+    /// </summary>
+    private void SyncSharedKnowledge()
+    {
+        var repo = _settingsStore?.KnowledgeShareRepo ?? "";
+        if (repo.Length == 0 || repo == _syncedRepository) return;
+        _syncedRepository = repo;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var result = await new SharedKnowledge().SyncAsync(repo).ConfigureAwait(false);
+                DebugLog.Write("[SHARE] " + result);
+                await Dispatcher.InvokeAsync(() => _promptBox?.KnowledgePage.Refresh());
+            }
+            catch (Exception ex) { DebugLog.Write("[SHARE] sync failed", ex); }
+        });
     }
 
     /// <summary>New chat or a reopened session: Claude's memory and the card follow it.</summary>
@@ -372,13 +408,19 @@ public partial class App : Application
             .OfType<Message>());
     }
 
+    /// <summary>A plan's reply names the skills the user approved; every other command answers with an error or none.</summary>
+    private async Task<ClickyReply> HandleCommandReplyAsync(ClickyCommand command) =>
+        command.Command == ClickyCommandChannel.Plan
+            ? await ConfirmPlanAsync(command).ConfigureAwait(false)
+            : new ClickyReply(await HandleCommandAsync(command).ConfigureAwait(false));
+
     /// <summary>Runs a command from <see cref="ClickyCommandChannel"/>. Returns null or an error.</summary>
     private async Task<string?> HandleCommandAsync(ClickyCommand command)
     {
         if (command.Command == ClickyCommandChannel.Confirm)
             return await ConfirmActionAsync(command).ConfigureAwait(false);
         if (command.Command == ClickyCommandChannel.Plan)
-            return await ConfirmPlanAsync(command).ConfigureAwait(false);
+            return (await ConfirmPlanAsync(command).ConfigureAwait(false)).Error;
 
         return await Dispatcher.InvokeAsync<string?>(() =>
         {
@@ -425,21 +467,33 @@ public partial class App : Application
         return decision ? null : "denied by the user";
     }
 
-    /// <summary>Shows an agent's plan with Start task / Not now; null when the user started it.</summary>
-    private async Task<string?> ConfirmPlanAsync(ClickyCommand command)
+    /// <summary>
+    /// Shows an agent's plan with Start task / Not now. When the plan names the user's skills and
+    /// Settings say to ask first, each is a tick box; the reply lists the ones left ticked.
+    /// </summary>
+    private async Task<ClickyReply> ConfirmPlanAsync(ClickyCommand command)
     {
         if (string.IsNullOrWhiteSpace(command.Text) || string.IsNullOrWhiteSpace(command.Detail))
-            return "a plan needs a summary and its steps";
+            return new ClickyReply("a plan needs a summary and its steps");
 
-        var decision = await Dispatcher.InvokeAsync(() =>
+        var named = (command.Skills ?? Array.Empty<string>()).Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var askSkills = named.Count > 0 && _settingsStore?.AskBeforeUsingSkills != false;
+        var catalog = ClaudeSkills.Discover();
+        var choices = askSkills
+            ? named.Select(n => new SkillChoice(n, catalog.FirstOrDefault(c => c.Name.Equals(n, StringComparison.OrdinalIgnoreCase))?.Description)).ToList()
+            : new List<SkillChoice>();
+
+        var (started, approved) = await Dispatcher.InvokeAsync(() =>
         {
-            var window = ConfirmActionWindow.ForPlan(command.Text!, command.Detail!, TimeSpan.FromMinutes(10));
+            var window = ConfirmActionWindow.ForPlan(command.Text!, command.Detail!, TimeSpan.FromMinutes(10), choices);
             window.Show();
-            return window.Decision;
+            return window.PlanDecision;
         }).Task.Unwrap().ConfigureAwait(false);
 
-        DebugLog.Write($"[CMD] plan decision={(decision ? "started" : "declined")}");
-        return decision ? null : "the user did not start this plan";
+        DebugLog.Write($"[CMD] plan decision={(started ? "started" : "declined")} skills={named.Count} approved={approved.Count}");
+        if (!started) return new ClickyReply("the user did not start this plan");
+        return named.Count == 0 ? ClickyReply.Ok : new ClickyReply(null, askSkills ? approved : named);
     }
 
     // ---- Markup (draw / select on screen) ----
@@ -502,7 +556,7 @@ public partial class App : Application
     private TurnDetails? CurrentTaskDetails() =>
         _agentTasks?.Current is { } task
             ? new TurnDetails(Steps: task.Steps.ToList(), Outcome: task.Status.ToString(),
-                Seconds: System.Math.Round(task.Duration.TotalSeconds, 1))
+                Seconds: System.Math.Round(task.Duration.TotalSeconds, 1), Usage: task.Usage)
             : null;
 
     /// <summary>Runs a guide from the session page again, from its recorded plan.</summary>
@@ -544,6 +598,13 @@ public partial class App : Application
             learnApp: window is null || _appMapper is null ? null
                 : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct));
         guide.Closed += () => { if (_guide == guide) _guide = null; };
+        // The card's expand button: the guide's session in the panel (its steps, their state, usage).
+        guide.ExpandRequested += () =>
+        {
+            if (turn is not null && _sessions is not null && _sessions.Current?.Id != turn.SessionId)
+                _sessions.Open(turn.SessionId);
+            _promptBox?.OpenPanel(PanelPage.Chat);
+        };
         // The plan shows on the session page as soon as it is written (and when revised).
         guide.PlanChanged += steps => Dispatcher.InvokeAsync(() =>
         {
@@ -564,7 +625,8 @@ public partial class App : Application
                     Details = new TurnDetails(app, outcome.Steps,
                         (outcome.Success ? "done" : "not finished") + $", {outcome.Retries} repeated checks",
                         System.Math.Round((System.DateTimeOffset.Now - started).TotalSeconds, 1),
-                        outcome.Plan, goal, outcome.Problems),
+                        outcome.Plan, goal, outcome.Problems,
+                        PlanningUsage: outcome.PlanningUsage, CheckingUsage: outcome.CheckingUsage),
                 });
             }
             catch (System.IO.IOException) { }
@@ -906,6 +968,7 @@ public partial class App : Application
 
     private void OnSettingsWindowSaved(object? sender, System.EventArgs e)
     {
+        SyncSharedKnowledge();
         // Settings were saved — rebuild all clients with the new keys/config.
         _companionViewModel?.ClearError();
         if (_companionViewModel is not null && _settingsStore is not null)
@@ -913,7 +976,12 @@ public partial class App : Application
         if (_overlayManager is not null && _settingsStore is not null)
             _overlayManager.GamerModeEnabled = _settingsStore.GamerModeEnabled;
         if (_pushToTalkHook is not null && _settingsStore is not null)
+        {
             _pushToTalkHook.RightWinOpensPrompt = _settingsStore.RightWinOpensPrompt;
+            _pushToTalkHook.Chord = _settingsStore.PushToTalkChord;
+        }
+        if (_companionViewModel is not null && _settingsStore is not null)
+            _companionViewModel.PushToTalkShortcut = _settingsStore.PushToTalkChord;
         BuildAndStartCompanionManager();
 
         // Update model display and refresh menu (keys may have changed).

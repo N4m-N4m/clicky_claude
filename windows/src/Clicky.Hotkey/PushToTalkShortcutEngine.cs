@@ -27,7 +27,7 @@ public sealed class PushToTalkShortcutEngine
     public const int VK_RWIN = 0x5C;
     public const int VK_SPACE = 0x20;
 
-    private readonly PushToTalkShortcut _chord;
+    private PushToTalkShortcut _chord;
     private bool _ctrl;
     private bool _alt;
     private bool _shift;
@@ -50,6 +50,19 @@ public sealed class PushToTalkShortcutEngine
     public PushToTalkShortcutEngine(PushToTalkShortcut chord)
     {
         _chord = chord;
+    }
+
+    /// <summary>The held chord that talks; changing it drops a press in progress.</summary>
+    public PushToTalkShortcut Chord
+    {
+        get => _chord;
+        set
+        {
+            if (_chord == value) return;
+            _chord = value;
+            _wasPressed = false;
+            _suppressUntilReleased = true; // the keys held now belong to the old chord
+        }
     }
 
     /// <summary>True if the chord is currently held.</summary>

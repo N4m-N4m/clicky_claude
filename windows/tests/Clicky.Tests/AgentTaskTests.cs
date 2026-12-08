@@ -301,8 +301,9 @@ public class AgentTaskTests : IDisposable
 
         Assert.StartsWith("# InDesign", notes); // the preamble before the notes is dropped
         Assert.Equal(notes!.Trim(), profiles.Read("InDesign")!.Trim());
-        Assert.Contains("Getting to know InDesign first: once per app, before its first guide", statuses);
-        Assert.Contains("Getting to know InDesign first: Reading an app", statuses);
+        // The card's first line, then (AppMapper.Progress) the time taken and what was done before.
+        Assert.Contains(statuses, s => s.StartsWith("Getting to know InDesign first: once per app, before its first guide\ntime 0:0"));
+        Assert.Contains(statuses, s => s.StartsWith("Getting to know InDesign first: Reading an app\n"));
         Assert.DoesNotContain("mcp__clicky__act", launched!.AllowedTools);
         Assert.DoesNotContain("mcp__clicky__control", launched.AllowedTools);
         Assert.Contains("never click, type or change anything", launched.Prompt);

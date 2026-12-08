@@ -61,14 +61,22 @@ public static class KnowledgeContextProvider
         var remaining = MaxKnowledgeCharacters;
         var files = EnumerateKnowledgeFiles(root);
         var appsRoot = Path.Combine(root, "apps") + Path.DirectorySeparatorChar;
+        // What others shared (Settings → Sharing) has the same app folders; nothing else from there goes in.
+        var sharedRoot = Path.Combine(root, SharedKnowledge.FolderName) + Path.DirectorySeparatorChar;
+        var sharedAppsRoot = Path.Combine(sharedRoot, "apps") + Path.DirectorySeparatorChar;
         var current = app is null ? null : AppProfiles.SafeName(app);
         var others = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        files = files.Where(f => !f.StartsWith(sharedRoot, StringComparison.OrdinalIgnoreCase) ||
+                                 f.StartsWith(sharedAppsRoot, StringComparison.OrdinalIgnoreCase)).ToList();
         if (scoped)
         {
             files = files.Where(f =>
             {
-                if (!f.StartsWith(appsRoot, StringComparison.OrdinalIgnoreCase)) return true;
-                var folder = AppFolderOf(f, appsRoot);
+                var appRoot = f.StartsWith(appsRoot, StringComparison.OrdinalIgnoreCase) ? appsRoot
+                    : f.StartsWith(sharedAppsRoot, StringComparison.OrdinalIgnoreCase) ? sharedAppsRoot
+                    : null;
+                if (appRoot is null) return true;
+                var folder = AppFolderOf(f, appRoot);
                 if (folder is not null && folder.Equals(current, StringComparison.OrdinalIgnoreCase)) return true;
                 if (folder is not null) others.Add(folder);
                 return false;
@@ -113,6 +121,16 @@ public static class KnowledgeContextProvider
             }
         }
 
+        if (current is not null && remaining > 200)
+        {
+            var scripts = ScriptsFor(current, root);
+            if (scripts.Length > 0 && scripts.Length < remaining)
+            {
+                builder.AppendLine(scripts);
+                remaining -= scripts.Length;
+            }
+        }
+
         if (others.Count > 0 && remaining > 200)
             builder.AppendLine($"(clicky also keeps notes on: {string.Join(", ", others)}; they are left out because another app is in front)");
 
@@ -125,6 +143,58 @@ public static class KnowledgeContextProvider
         var rest = file[appsRoot.Length..];
         var slash = rest.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
         return slash <= 0 ? null : rest[..slash];
+    }
+
+    /// <summary>
+    /// The scripts kept for an app (<c>apps\&lt;app&gt;\scripts</c>, local and shared): one line each
+    /// with its path and its first comment, so Claude knows they exist and what they do. "" when none.
+    /// </summary>
+    public static string ScriptsFor(string app, string? root = null)
+    {
+        root ??= KnowledgeRoot;
+        var name = AppProfiles.SafeName(app);
+        var lines = new List<string>();
+        foreach (var folder in new[]
+                 {
+                     Path.Combine(root, "apps", name, SharedKnowledge.ScriptsFolder),
+                     Path.Combine(root, SharedKnowledge.FolderName, "apps", name, SharedKnowledge.ScriptsFolder),
+                 })
+        {
+            if (!Directory.Exists(folder)) continue;
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                if (IsNote(file)) continue; // notes are read in full above
+                var what = FirstComment(file);
+                lines.Add($"- {file}" + (what.Length > 0 ? $": {what}" : ""));
+            }
+        }
+        return lines.Count == 0
+            ? ""
+            : $"--- scripts for {app} (run or adapt them instead of rewriting) ---{Environment.NewLine}{string.Join(Environment.NewLine, lines)}";
+    }
+
+    /// <summary>The first comment line of a script ("# exports the active document"), trimmed; "" when none.</summary>
+    private static string FirstComment(string file)
+    {
+        try
+        {
+            foreach (var raw in File.ReadLines(file).Take(12))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("#!")) continue;
+                foreach (var marker in new[] { "//", "#", "--", "'", "REM ", "rem ", "::" })
+                {
+                    if (!line.StartsWith(marker, StringComparison.Ordinal)) continue;
+                    var text = line[marker.Length..].Trim().TrimStart('/', '#', '*', ' ');
+                    if (text.Length > 0) return text.Length <= 120 ? text : text[..119] + "…";
+                }
+                if (line.StartsWith("/*")) return line.Trim('/', '*', ' ');
+                if (line.StartsWith("\"\"\"")) return line.Trim('"', ' ');
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return "";
     }
 
     /// <summary>Markdown and text files in one folder (not below it), by name.</summary>
@@ -145,7 +215,13 @@ public static class KnowledgeContextProvider
 
         return Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
             .Where(IsNote)
+            .Where(path => !IsInGitFolder(path, root))
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>True for files inside a <c>.git</c> folder (the shared checkout's history).</summary>
+    private static bool IsInGitFolder(string path, string root) =>
+        Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)
+            .Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase));
 }
