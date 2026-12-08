@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Windows;
 using System.Windows.Controls;
 using Hardcodet.Wpf.TaskbarNotification;
@@ -105,65 +104,73 @@ public sealed class TrayIconManager : IDisposable
         TrayIconClicked?.Invoke(this, EventArgs.Empty);
     }
 
+    private MenuItem? _askItem;
+
+    /// <summary>The app's menu row style, set on every row: submenu popups don't inherit the menu's resources.</summary>
+    private static Style? RowStyle => Application.Current?.TryFindResource("ClickyMenuItem") as Style;
+
+    private static MenuItem Row(string header) => new() { Header = header, Style = RowStyle };
+
+    /// <summary>
+    /// The tray menu, in the app's own menu style (same surface, rows and highlight as the
+    /// right-click menu), grouped by how often each is used: the ways to reach Clicky first,
+    /// then model and settings, then tasks, then the tools for checking the app, then quit.
+    /// </summary>
     private ContextMenu BuildContextMenu()
     {
         var menu = new ContextMenu();
+        if (Application.Current?.TryFindResource("ClickyMenu") is Style style) menu.Style = style;
 
-        var openItem = new MenuItem { Header = "Open" };
-        openItem.Click += (_, _) => TrayIconClicked?.Invoke(this, EventArgs.Empty);
-
-        var askItem = new MenuItem { Header = "Ask…", InputGestureText = "Right Win / Ctrl+Alt+Space" };
-        askItem.Click += (_, _) => AskRequested?.Invoke(this, EventArgs.Empty);
-
-        var settingsItem = new MenuItem { Header = "Settings..." };
-        settingsItem.Click += (_, _) => SettingsClicked?.Invoke(this, EventArgs.Empty);
-
-        _modelSubmenu = new MenuItem { Header = "Model" };
-
-        var testOverlayItem = BuildOverlayTestSubmenu();
-        var desktopSmokeItem = new MenuItem { Header = "Desktop Smoke Test" };
-        desktopSmokeItem.Click += (_, _) => DesktopSmokeTestRequested?.Invoke(this, EventArgs.Empty);
-        var diagnosticsItem = new MenuItem { Header = "Provider Timing Diagnostics" };
-        diagnosticsItem.Click += (_, _) => ProviderTimingDiagnosticsRequested?.Invoke(this, EventArgs.Empty);
-
-        var versionItem = new MenuItem
+        MenuItem Item(string header, Action click, string? gesture = null)
         {
-            Header = $"Version {VersionInfo.Current}",
-            IsEnabled = false,
-        };
+            var item = Row(header);
+            item.InputGestureText = gesture ?? "";
+            item.Click += (_, _) => click();
+            return item;
+        }
 
-        var quitItem = new MenuItem { Header = "Quit" };
-        quitItem.Click += (_, _) => Application.Current.Shutdown();
-
-        menu.Items.Add(openItem);
-        menu.Items.Add(askItem);
-        var markItem = new MenuItem { Header = "Mark screen…", InputGestureText = "AltGr + Right Win" };
-        markItem.Click += (_, _) => MarkScreenRequested?.Invoke(this, EventArgs.Empty);
-        menu.Items.Add(markItem);
-        var guideItem = new MenuItem { Header = "Guide me…" };
-        guideItem.Click += (_, _) => GuideRequested?.Invoke(this, EventArgs.Empty);
-        menu.Items.Add(guideItem);
-        var stopTasksItem = new MenuItem { Header = "Stop tasks" };
-        stopTasksItem.Click += (_, _) => StopTasksRequested?.Invoke(this, EventArgs.Empty);
-        menu.Items.Add(stopTasksItem);
-        var resultsItem = new MenuItem { Header = "Task results" };
-        resultsItem.Click += (_, _) => TaskResultsRequested?.Invoke(this, EventArgs.Empty);
-        menu.Items.Add(resultsItem);
-        menu.Items.Add(settingsItem);
-        menu.Items.Add(_modelSubmenu);
-        menu.Items.Add(testOverlayItem);
-        menu.Items.Add(desktopSmokeItem);
-        menu.Items.Add(diagnosticsItem);
+        menu.Items.Add(Item("Open Clicky Claude", () => TrayIconClicked?.Invoke(this, EventArgs.Empty)));
+        _askItem = Item("Ask…", () => AskRequested?.Invoke(this, EventArgs.Empty), ShortcutText("Ctrl + Alt"));
+        menu.Items.Add(_askItem);
+        menu.Items.Add(Item("Guide me…", () => GuideRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(Item("Mark the screen…", () => MarkScreenRequested?.Invoke(this, EventArgs.Empty), "AltGr + Right Win"));
         menu.Items.Add(new Separator());
-        menu.Items.Add(versionItem);
-        menu.Items.Add(quitItem);
 
+        _modelSubmenu = Row("Model");
+        menu.Items.Add(_modelSubmenu);
+        menu.Items.Add(Item("Settings…", () => SettingsClicked?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(new Separator());
+
+        menu.Items.Add(Item("Task results", () => TaskResultsRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(Item("Stop tasks", () => StopTasksRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(new Separator());
+
+        // Checking the app itself: used when something misbehaves, so tucked into one submenu.
+        var diagnostics = Row("Diagnostics");
+        diagnostics.Items.Add(BuildOverlayTestSubmenu());
+        diagnostics.Items.Add(Item("Desktop smoke test", () => DesktopSmokeTestRequested?.Invoke(this, EventArgs.Empty)));
+        diagnostics.Items.Add(Item("Provider timing", () => ProviderTimingDiagnosticsRequested?.Invoke(this, EventArgs.Empty)));
+        menu.Items.Add(diagnostics);
+        menu.Items.Add(new Separator());
+
+        var version = Row($"Clicky Claude {VersionInfo.Current}");
+        version.IsEnabled = false;
+        menu.Items.Add(version);
+        menu.Items.Add(Item("Quit", () => Application.Current.Shutdown()));
         return menu;
+    }
+
+    private static string ShortcutText(string chord) => $"Right Win / {chord} + Space";
+
+    /// <summary>Shows the chosen talk chord in Ask's shortcut (Settings → Shortcuts).</summary>
+    public void SetTalkChord(string chordDisplay)
+    {
+        if (_askItem is not null) _askItem.InputGestureText = ShortcutText(chordDisplay);
     }
 
     private MenuItem BuildOverlayTestSubmenu()
     {
-        var parent = new MenuItem { Header = "Test Overlay" };
+        var parent = Row("Test overlay");
 
         AddOverlayTestItem(parent, "Center", "center");
         AddOverlayTestItem(parent, "Top Left", "top-left");
@@ -181,7 +188,8 @@ public sealed class TrayIconManager : IDisposable
 
     private void AddOverlayTestItem(MenuItem parent, string header, string presetId)
     {
-        var item = new MenuItem { Header = header, Tag = presetId };
+        var item = Row(header);
+        item.Tag = presetId;
         item.Click += OnOverlayTestItemClicked;
         parent.Items.Add(item);
     }
@@ -208,7 +216,9 @@ public sealed class TrayIconManager : IDisposable
             bool isActive = entry.Provider == activeProvider && entry.Model == activeModel;
             var item = new MenuItem
             {
-                Header = (isActive ? "\u25CF " : "   ") + entry.DisplayName,
+                Style = RowStyle,
+                Header = entry.DisplayName,
+                IsChecked = isActive, // the menu style shows an accent tick
                 IsEnabled = entry.IsEnabled,
                 Tag = entry,
             };
@@ -240,30 +250,30 @@ public sealed class TrayIconManager : IDisposable
     }
 
     /// <summary>
-    /// Creates a simple blue triangle icon matching the Clicky branding.
+    /// The tray icon: Clicky Claude's spark (Assets/clicky-tray.ico, made by windows/assets/make_mark.py)
+    /// at the size Windows draws tray icons at this DPI.
     /// </summary>
     private static Icon CreateDefaultIcon()
     {
-        const int size = 32;
-        using var bitmap = new Bitmap(size, size);
-        using var g = Graphics.FromImage(bitmap);
-
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        // Blue triangle cursor shape
-        var points = new[]
+        var size = Math.Max(16, GetSystemMetrics(SmallIconWidth));
+        try
         {
-            new PointF(6, 4),
-            new PointF(6, 28),
-            new PointF(26, 16),
-        };
-
-        using var brush = new SolidBrush(Color.FromArgb(255, 59, 130, 246));
-        g.FillPolygon(brush, points);
-
-        return System.Drawing.Icon.FromHandle(bitmap.GetHicon());
+            // Named with its assembly, so it resolves from tests and tools that host this class too.
+            var resource = Application.GetResourceStream(new Uri("pack://application:,,,/Clicky.App;component/Assets/clicky-tray.ico"));
+            if (resource is null) return SystemIcons.Application;
+            using var stream = resource.Stream;
+            return new Icon(stream, new System.Drawing.Size(size, size));
+        }
+        catch (System.IO.IOException)
+        {
+            return SystemIcons.Application;
+        }
     }
+
+    private const int SmallIconWidth = 49; // SM_CXSMICON
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     public void Dispose()
     {

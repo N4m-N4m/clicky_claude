@@ -215,6 +215,7 @@ public partial class App : Application
 
         // Install the global push-to-talk hook on the dispatcher thread.
         _companionViewModel!.PushToTalkShortcut = _settingsStore!.PushToTalkChord;
+        _trayIconManager?.SetTalkChord(_settingsStore.PushToTalkChord.DisplayName());
         _pushToTalkHook = new GlobalPushToTalkHook(_companionViewModel!.PushToTalkShortcut)
         {
             RightWinOpensPrompt = _settingsStore!.RightWinOpensPrompt,
@@ -982,6 +983,8 @@ public partial class App : Application
         }
         if (_companionViewModel is not null && _settingsStore is not null)
             _companionViewModel.PushToTalkShortcut = _settingsStore.PushToTalkChord;
+        if (_settingsStore is not null)
+            _trayIconManager?.SetTalkChord(_settingsStore.PushToTalkChord.DisplayName());
         BuildAndStartCompanionManager();
 
         // Update model display and refresh menu (keys may have changed).

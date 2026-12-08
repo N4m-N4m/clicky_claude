@@ -112,8 +112,8 @@
                     <DockPanel Margin="10,14,10,10">
                         <StackPanel DockPanel.Dock="Top">
                             <StackPanel Orientation="Horizontal" Margin="8,0,0,14">
-                                <TextBlock Text="✳" FontFamily="Segoe UI Symbol" FontSize="17" Foreground="{StaticResource Accent}"
-                                           VerticalAlignment="Center" Margin="0,-2,8,0" />
+                                <Path Style="{StaticResource ClickyMark}" Width="16" Height="16"
+                                      VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <TextBlock Text="Clicky Claude" FontFamily="{StaticResource DisplayFont}" FontSize="14"
                                            FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" />
                             </StackPanel>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Clicky Claude</title>
+  <defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#33312D"/><stop offset="1" stop-color="#1C1B19"/></linearGradient></defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#FFF6EC" stroke-opacity="0.18"/>
+  <g transform="translate(44 44) scale(7)"><path fill="#D97757" d="M13.58,12.79 L11.61,1.70 A1.05,1.05 0 0 1 9.53,2.00 L10.70,13.19 Z M12.56,13.67 L16.86,6.96 A0.85,0.85 0 0 1 15.50,5.94 L10.24,11.93 Z M11.21,13.58 L22.30,11.61 A1.05,1.05 0 0 1 22.00,9.53 L10.81,10.70 Z M10.33,12.56 L17.04,16.86 A0.85,0.85 0 0 1 18.06,15.50 L12.07,10.24 Z M10.42,11.21 L12.39,22.30 A1.05,1.05 0 0 1 14.47,22.00 L13.30,10.81 Z M11.44,10.33 L7.14,17.04 A0.85,0.85 0 0 1 8.50,18.06 L13.76,12.07 Z M12.79,10.42 L1.70,12.39 A1.05,1.05 0 0 1 2.00,14.47 L13.19,13.30 Z M13.67,11.44 L6.96,7.14 A0.85,0.85 0 0 1 5.94,8.50 L11.93,13.76 Z"/></g>
+</svg>

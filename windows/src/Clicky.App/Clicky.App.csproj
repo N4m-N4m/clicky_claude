@@ -7,6 +7,8 @@
     <RollForward>Major</RollForward>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Made by windows/assets/make_mark.py: the spark on its tile (bare mark at small sizes). -->
+    <ApplicationIcon>Assets\clicky.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.0.4</Version>
@@ -21,6 +23,10 @@
   <ItemGroup>
     <PackageReference Include="Hardcodet.NotifyIcon.Wpf" Version="1.1.0" />
     <PackageReference Include="WinSparkle" Version="0.9.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\clicky-tray.ico" />
   </ItemGroup>
 
   <ItemGroup>

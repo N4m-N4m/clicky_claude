@@ -64,6 +64,19 @@
         <GradientStop Offset="0.45" Color="#00FFFFFF" />
     </LinearGradientBrush>
 
+    <!--
+        Clicky Claude's mark: an eight-ray spark, long and short rays, rounded tips, turned a little
+        so it reads as a spark rather than a cross. One drawing everywhere (sidebar, empty chat, app and
+        tray icon); windows/assets/make_mark.py makes it and the icons, so change it there.
+    -->
+    <Geometry x:Key="ClickyMarkGeometry">F1 M13.58,12.79 L11.61,1.70 A1.05,1.05 0 0 1 9.53,2.00 L10.70,13.19 Z M12.56,13.67 L16.86,6.96 A0.85,0.85 0 0 1 15.50,5.94 L10.24,11.93 Z M11.21,13.58 L22.30,11.61 A1.05,1.05 0 0 1 22.00,9.53 L10.81,10.70 Z M10.33,12.56 L17.04,16.86 A0.85,0.85 0 0 1 18.06,15.50 L12.07,10.24 Z M10.42,11.21 L12.39,22.30 A1.05,1.05 0 0 1 14.47,22.00 L13.30,10.81 Z M11.44,10.33 L7.14,17.04 A0.85,0.85 0 0 1 8.50,18.06 L13.76,12.07 Z M12.79,10.42 L1.70,12.39 A1.05,1.05 0 0 1 2.00,14.47 L13.19,13.30 Z M13.67,11.44 L6.96,7.14 A0.85,0.85 0 0 1 5.94,8.50 L11.93,13.76 Z</Geometry>
+    <Style x:Key="ClickyMark" TargetType="Path">
+        <Setter Property="Data" Value="{StaticResource ClickyMarkGeometry}" />
+        <Setter Property="Fill" Value="{StaticResource Accent}" />
+        <Setter Property="Stretch" Value="Uniform" />
+        <Setter Property="SnapsToDevicePixels" Value="False" />
+    </Style>
+
     <!-- Shape: 20 for floating cards, 10 for things inside them (20 minus a 10 inset), 6 for small marks. -->
     <CornerRadius x:Key="RadiusCard">20</CornerRadius>
     <CornerRadius x:Key="RadiusInner">10</CornerRadius>
@@ -697,16 +710,61 @@
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
+                <!--
+                    One row recipe for the right-click menu and the tray menu: the name, then on the
+                    right (quiet) its shortcut, an accent tick when chosen, or an arrow to a submenu.
+                -->
                 <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Face" Background="Transparent" CornerRadius="{StaticResource RadiusSmall}" Padding="10,6">
-                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Face" Background="Transparent" CornerRadius="{StaticResource RadiusSmall}" Padding="10,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="Gesture" Text="{TemplateBinding InputGestureText}" Margin="24,0,0,0"
+                                               FontSize="12" Foreground="{StaticResource TextTertiary}" />
+                                    <TextBlock x:Name="Check" Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12"
+                                               Margin="16,0,0,0" Foreground="{StaticResource Accent}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="Arrow" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10"
+                                               Margin="16,1,0,0" Foreground="{StaticResource TextTertiary}" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Popup x:Name="Submenu" Placement="Right" HorizontalOffset="6" VerticalOffset="-5"
+                               AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
+                               IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
+                            <Border Padding="4" MinWidth="180" Background="{StaticResource WindowBackground}"
+                                    BorderBrush="{StaticResource ControlStroke}" BorderThickness="1"
+                                    CornerRadius="{StaticResource RadiusControl}">
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            </Border>
+                        </Popup>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillHover}" />
                         </Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{StaticResource ControlFillHover}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Role" Value="SubmenuHeader">
+                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="Role" Value="TopLevelHeader">
+                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="InputGestureText" Value="">
+                            <Setter TargetName="Gesture" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+                            <Setter Property="Cursor" Value="Arrow" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -715,7 +773,7 @@
     </Style>
     <Style x:Key="ClickyMenu" TargetType="ContextMenu">
         <Style.Resources>
-            <!-- Scoped here: app-wide item and separator styles would also restyle the tray menu. -->
+            <!-- Scoped here, so only menus that ask for ClickyMenu (right-click, tray) get them. -->
             <Style TargetType="MenuItem" BasedOn="{StaticResource ClickyMenuItem}" />
             <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
                 <Setter Property="Template">
