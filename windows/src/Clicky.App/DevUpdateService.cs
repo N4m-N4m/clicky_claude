@@ -125,13 +125,26 @@ internal sealed class DevUpdateService : IDisposable
         return !string.Equals(head, built, StringComparison.OrdinalIgnoreCase);
     }
 
+    private bool _warnedNoUpstream;
+
     private (int Pulled, string? Problem) Pull()
     {
         var fetch = Git("fetch --quiet", TimeSpan.FromSeconds(90));
         if (fetch.ExitCode != 0) return (0, $"git fetch failed: {FirstLine(fetch.Output)}");
 
         var upstream = Git("rev-parse --abbrev-ref --symbolic-full-name @{u}");
-        if (upstream.ExitCode != 0) return (0, null); // a branch without upstream: only local commits count
+        if (upstream.ExitCode != 0)
+        {
+            // Detached HEAD or a branch without upstream: nothing to pull, only local commits count.
+            // Said once in the log, since it silently keeps a device off the shared main.
+            if (!_warnedNoUpstream)
+            {
+                _warnedNoUpstream = true;
+                DebugLog.Write("[UPDATE] the checkout follows no remote branch (detached HEAD?), so it isn't pulled; " +
+                               "run: git checkout -B app --track origin/main");
+            }
+            return (0, null);
+        }
 
         _ = int.TryParse(Git("rev-list --count HEAD..@{u}").Output.Trim(), out var behind);
         if (behind == 0) return (0, null);
