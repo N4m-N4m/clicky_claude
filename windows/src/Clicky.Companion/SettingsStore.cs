@@ -127,6 +127,16 @@ public class SettingsStore
         set { lock (_lock) { _data.KnowledgeShareRepo = (value ?? "").Trim(); Save(); } }
     }
 
+    /// <summary>
+    /// Dev mode: when Clicky runs from a git checkout, pull its upstream branch now and then
+    /// and rebuild + restart itself when there is something new (DevUpdateService). On by default.
+    /// </summary>
+    public bool DevAutoUpdate
+    {
+        get { lock (_lock) return _data.DevAutoUpdate; }
+        set { lock (_lock) { _data.DevAutoUpdate = value; Save(); } }
+    }
+
     public bool GamerModeEnabled
     {
         get { lock (_lock) return _data.GamerModeEnabled; }
@@ -219,6 +229,9 @@ public class SettingsStore
 
         [JsonPropertyName("analyticsOptOut")]
         public bool AnalyticsOptOut { get; set; }
+
+        [JsonPropertyName("devAutoUpdate")]
+        public bool DevAutoUpdate { get; set; } = true;
 
         [JsonPropertyName("gamerModeEnabled")]
         public bool GamerModeEnabled { get; set; }

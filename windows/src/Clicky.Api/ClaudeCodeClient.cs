@@ -323,9 +323,50 @@ public sealed class ClaudeCodeCliProcess : IClaudeCodeProcess
         "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_ARTIFACT",
     };
 
-    /// <summary>The executable: <c>CLICKY_CLAUDE_PATH</c> if set, otherwise <c>claude</c> on PATH.</summary>
+    /// <summary>
+    /// The executable: <c>CLICKY_CLAUDE_PATH</c> if set, otherwise <c>claude</c> on PATH, otherwise
+    /// where Claude Code's installers put it. Clicky starts from a shortcut or the startup entry, so
+    /// its PATH lacks folders only a shell profile adds (the native installer's
+    /// <c>%USERPROFILE%\.local\bin</c> often isn't on the Windows PATH at all).
+    /// </summary>
     public static string ExecutablePath =>
-        Environment.GetEnvironmentVariable("CLICKY_CLAUDE_PATH") is { Length: > 0 } path ? path : "claude";
+        Environment.GetEnvironmentVariable("CLICKY_CLAUDE_PATH") is { Length: > 0 } path
+            ? path
+            : FindExecutable() ?? "claude";
+
+    internal static string? FindExecutable()
+    {
+        var folders = new List<string>();
+        // The PATH saved now, not just the one inherited at start: an install made while
+        // Clicky runs is found without restarting it.
+        foreach (var target in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
+        {
+            var value = Environment.GetEnvironmentVariable("PATH", target);
+            if (string.IsNullOrEmpty(value)) continue;
+            folders.AddRange(value.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        folders.Add(Path.Combine(home, ".local", "bin"));                    // native installer
+        folders.Add(Path.Combine(roaming, "npm"));                           // npm install -g
+        folders.Add(Path.Combine(local, "Microsoft", "WinGet", "Links"));    // winget
+        folders.Add(Path.Combine(home, "scoop", "shims"));                   // scoop
+
+        foreach (var folder in folders)
+        {
+            foreach (var name in new[] { "claude.exe", "claude.cmd" })
+            {
+                try
+                {
+                    var candidate = Path.Combine(Environment.ExpandEnvironmentVariables(folder.Trim('"')), name);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch (ArgumentException) { } // a malformed PATH entry
+            }
+        }
+        return null;
+    }
 
     /// <summary>The arguments for a one-turn chat process with no tools.</summary>
     public static IReadOnlyList<string> BuildArguments(ClaudeCodeLaunch launch, string systemPromptFile) => new[]

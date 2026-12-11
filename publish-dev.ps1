@@ -15,12 +15,23 @@
 .PARAMETER Launch
     Start Clicky after publishing.
 
+.PARAMETER Pull
+    First fast-forward the checkout from its upstream branch (git pull --ff-only).
+    Clicky's dev auto-updater runs the script this way.
+
+.NOTES
+    The new build goes into dist\Clicky.staging first; the running copy is stopped
+    and replaced only after the build succeeded, so a broken commit never leaves you
+    without a working Clicky. dist\Clicky\build-commit.txt records the commit the
+    build came from (the auto-updater compares it with HEAD).
+
 .EXAMPLE
     .\publish-dev.ps1 -Shortcuts -Launch
 #>
 param(
     [switch]$Shortcuts,
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$Pull
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,15 +40,49 @@ $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $publishDir = Join-Path $repoRoot "dist\Clicky"
 Set-Location $repoRoot
 
-# A running Clicky locks its files.
-Get-Process Clicky.App -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 500
+$stagingDir = Join-Path $repoRoot "dist\Clicky.staging"
+$failedFile = Join-Path $repoRoot "dist\update-failed.txt"
 
-if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
+if ($Pull)
+{
+    & git -C $repoRoot pull --ff-only --quiet
+    if ($LASTEXITCODE -ne 0) { throw "git pull --ff-only failed with exit code $LASTEXITCODE" }
+}
+$commit = (& git -C $repoRoot rev-parse HEAD 2>$null)
+
+if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 
 & dotnet publish "windows/src/Clicky.App/Clicky.App.csproj" `
-    -c Release -r win-x64 --self-contained true -p:DebugType=none -o $publishDir
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+    -c Release -r win-x64 --self-contained true -p:DebugType=none -o $stagingDir
+if ($LASTEXITCODE -ne 0)
+{
+    # Remember the commit so the auto-updater doesn't rebuild it again and again.
+    New-Item -ItemType Directory -Force (Split-Path $failedFile) | Out-Null
+    if ($commit) { Set-Content -Path $failedFile -Value $commit -Encoding ascii }
+    if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force -ErrorAction SilentlyContinue }
+    throw "dotnet publish failed with exit code $LASTEXITCODE (the installed Clicky was left as it was)"
+}
+if ($commit) { Set-Content -Path (Join-Path $stagingDir "build-commit.txt") -Value $commit -Encoding ascii }
+if (Test-Path $failedFile) { Remove-Item $failedFile -Force }
+
+# A running Clicky locks its files: stop it only now that the new build is ready.
+Get-Process Clicky.App -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+foreach ($i in 1..20)
+{
+    if (-not (Get-Process Clicky.App -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+}
+Start-Sleep -Milliseconds 300
+
+if (Test-Path $publishDir)
+{
+    foreach ($i in 1..10)
+    {
+        try { Remove-Item $publishDir -Recurse -Force -ErrorAction Stop; break }
+        catch { if ($i -eq 10) { throw } Start-Sleep -Milliseconds 500 }
+    }
+}
+Move-Item $stagingDir $publishDir
 
 $exe = Join-Path $publishDir "Clicky.App.exe"
 $version = (Get-Item $exe).VersionInfo.ProductVersion

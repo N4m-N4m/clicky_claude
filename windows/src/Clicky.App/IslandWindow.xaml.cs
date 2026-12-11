@@ -78,6 +78,7 @@ public partial class IslandWindow : Window, IReportState, ICopySource
     private bool _panel;
     private bool _panelLayout;
     private bool _firstRun;
+    private bool _wantsTaskbarButton;
     private PanelPage _page = PanelPage.Chat;
     private double _cardHeight = 160;
     private bool _showReply;
@@ -494,8 +495,14 @@ public partial class IslandWindow : Window, IReportState, ICopySource
 
         // The panel behaves like a window: other apps can come in front of it.
         // The pill and the card float above everything, as an island does.
-        var topmost = _shape != Shape.Panel;
+        // The first-run welcome stays on top so it can't open hidden behind a maximized app.
+        var topmost = _shape != Shape.Panel || _firstRun;
         if (Topmost != topmost) Topmost = topmost;
+
+        // As a window, the panel gets a taskbar button so it can always be found again.
+        // Applied after Show() below too, since the style needs the window handle.
+        _wantsTaskbarButton = _shape == Shape.Panel;
+        if (IsVisible) ClickyWindows.SetTaskbarButton(this, _wantsTaskbarButton);
 
         if (_shape != Shape.Hidden && !IsVisible)
         {
@@ -504,6 +511,7 @@ public partial class IslandWindow : Window, IReportState, ICopySource
             _width.Snap(); _height.Snap(); _radius.Snap();
             ShowActivated = false;
             Show();
+            ClickyWindows.SetTaskbarButton(this, _wantsTaskbarButton);
         }
 
         CompactLayer.IsHitTestVisible = _shape == Shape.Compact;

@@ -70,6 +70,43 @@ internal static class ClickyWindows
         SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
     }
 
+    /// <summary>
+    /// Gives a floating tool window a taskbar button (and Alt+Tab entry) while it acts
+    /// as a normal window, and takes it away again when it goes back to floating.
+    /// </summary>
+    public static void SetTaskbarButton(Window window, bool show)
+    {
+        if (window.ShowInTaskbar != show) window.ShowInTaskbar = show;
+        var hwnd = Handle(window);
+        if (hwnd == IntPtr.Zero) return;
+        var style = GetWindowLong(hwnd, GWL_EXSTYLE);
+        var wanted = show
+            ? (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+            : (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+        if (wanted != style) SetWindowLong(hwnd, GWL_EXSTYLE, wanted);
+        if (!window.IsVisible) return;
+        try
+        {
+            var taskbar = (ITaskbarList)new TaskbarList();
+            taskbar.HrInit();
+            if (show) taskbar.AddTab(hwnd); else taskbar.DeleteTab(hwnd);
+        }
+        catch (COMException) { }
+    }
+
+    [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+    private class TaskbarList { }
+
+    [ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList
+    {
+        void HrInit();
+        void AddTab(IntPtr hwnd);
+        void DeleteTab(IntPtr hwnd);
+        void ActivateTab(IntPtr hwnd);
+        void SetActiveAlt(IntPtr hwnd);
+    }
+
     /// <summary>Set by the running app; offscreen design renders can't show Mica, so they keep the solid background.</summary>
     public static bool MicaEnabled { get; set; }
 
@@ -220,6 +257,7 @@ internal static class ClickyWindows
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x20;
     private const int WS_EX_TOOLWINDOW = 0x80;
+    private const int WS_EX_APPWINDOW = 0x40000;
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 

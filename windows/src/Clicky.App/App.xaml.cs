@@ -27,6 +27,7 @@ public partial class App : Application
     private OverlayWindowManager? _overlayManager;
     private DispatcherTimer? _permissionPollTimer;
     private AutoUpdateService? _autoUpdateService;
+    private DevUpdateService? _devUpdates;
     private IslandWindow? _promptBox;
     private SessionStore? _sessions;
     private SessionRecorder? _sessionRecorder;
@@ -185,6 +186,12 @@ public partial class App : Application
         _trayIconManager.OverlayTestRequested += OnOverlayTestRequested;
         _trayIconManager.DesktopSmokeTestRequested += OnDesktopSmokeTestRequested;
         _trayIconManager.ProviderTimingDiagnosticsRequested += OnProviderTimingDiagnosticsRequested;
+        _trayIconManager.CheckForUpdatesRequested += (_, _) =>
+        {
+            if (_devUpdates is not null) _ = _devUpdates.CheckAsync(userAsked: true);
+            else _trayIconManager?.ShowNotification("Clicky update",
+                "Updates from git work when Clicky runs from dist\\Clicky in its checkout (publish-dev.ps1) and \"devAutoUpdate\" is on in settings.json.");
+        };
 
         // Register for auto-start on first launch (mirrors SMAppService.mainApp.register).
         AutoStartRegistration.EnsureRegistered();
@@ -259,6 +266,16 @@ public partial class App : Application
         // Populate the tray Model submenu.
         RefreshModelMenu();
 
+        // Dev mode (the default for now): a published build in the git checkout pulls
+        // upstream commits and rebuilds + restarts itself when Clicky is idle.
+        if (_settingsStore.DevAutoUpdate)
+        {
+            _devUpdates = DevUpdateService.TryStart(
+                isIdle: () => Dispatcher.Invoke(IsIdleForUpdate),
+                notify: (title, message, isError) => Dispatcher.BeginInvoke(() =>
+                    _trayIconManager?.ShowNotification(title, message, isError)));
+        }
+
         // WinSparkle auto-update is off unless an update feed is configured with
         // CLICKY_APPCAST_URL. The upstream feed belongs to another build, so a
         // local build never checks it by default.
@@ -269,6 +286,12 @@ public partial class App : Application
             _autoUpdateService.Initialize(appcastUrl);
         }
     }
+
+    /// <summary>Nothing would be cut off by a restart: no turn, guide or agent task running.</summary>
+    private bool IsIdleForUpdate() =>
+        _companionViewModel?.VoiceState is null or VoiceState.Idle
+        && _guide is not { IsRunning: true }
+        && _agentTasks is not { AnyRunning: true };
 
     /// <summary>
     /// Constructs an ILlmClient + audio clients from the current SecretsStore/SettingsStore
@@ -1116,6 +1139,8 @@ public partial class App : Application
 
         _autoUpdateService?.Dispose();
         _autoUpdateService = null;
+        _devUpdates?.Dispose();
+        _devUpdates = null;
 
         ClickyAnalytics.Shutdown();
 

@@ -82,7 +82,8 @@ if ($SkipInstaller) {
         # Try common Inno Setup install locations
         $commonPaths = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+            "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
         )
         foreach ($p in $commonPaths) {
             if (Test-Path $p) {

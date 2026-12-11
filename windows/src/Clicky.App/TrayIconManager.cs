@@ -67,6 +67,7 @@ public sealed class TrayIconManager : IDisposable
     public event EventHandler? MarkScreenRequested;
     public event EventHandler? GuideRequested;
     public event EventHandler? TaskResultsRequested;
+    public event EventHandler? CheckForUpdatesRequested;
 
     /// <summary>A short notification from the tray icon (task finished, etc.).</summary>
     public void ShowNotification(string title, string message, bool isError = false) =>
@@ -156,6 +157,7 @@ public sealed class TrayIconManager : IDisposable
         var version = Row($"Clicky Claude {VersionInfo.Current}");
         version.IsEnabled = false;
         menu.Items.Add(version);
+        menu.Items.Add(Item("Check for updates", () => CheckForUpdatesRequested?.Invoke(this, EventArgs.Empty)));
         menu.Items.Add(Item("Quit", () => Application.Current.Shutdown()));
         return menu;
     }
