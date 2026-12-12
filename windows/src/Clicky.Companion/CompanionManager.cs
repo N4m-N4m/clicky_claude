@@ -18,7 +18,8 @@ namespace Clicky.Companion;
 /// A turn handed from the chat to a guide or an agent task: the task restated so it
 /// stands alone, the user's own words (what the session shows), and whether to speak.
 /// </summary>
-public sealed record TurnHandOff(string Goal, string Prompt, bool Speak);
+/// <param name="Intro">What the chat said before handing over ("so we'll select the curves…"): the guide reads it first.</param>
+public sealed record TurnHandOff(string Goal, string Prompt, bool Speak, string? Intro = null);
 
 /// <summary>
 /// Orchestrates the push-to-talk â†’ capture â†’ transcribe â†’ Claude â†’ TTS pipeline,
@@ -969,7 +970,7 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
                 _viewModel.VoiceState = VoiceState.Idle;
             });
             pipeline.Complete();
-            handOff.Invoke(new TurnHandOff(goal, transcript.Trim(), speakReply));
+            handOff.Invoke(new TurnHandOff(goal, transcript.Trim(), speakReply, result.SpokenText.Trim()));
             return;
         }
 

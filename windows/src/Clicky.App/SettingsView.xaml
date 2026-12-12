@@ -218,9 +218,52 @@
                 <TextBlock Text="{Binding ElevenLabsKeyError}" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
                            Visibility="{Binding ElevenLabsKeyError, Converter={StaticResource NullToCollapsed}}" />
 
-                <TextBlock Text="ElevenLabs voice ID" Style="{StaticResource FieldLabel}" Margin="0,14,0,6" />
-                <TextBox Style="{StaticResource Field}"
+                <Grid Margin="0,14,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="ElevenLabs voice ID" Style="{StaticResource FieldLabel}" Margin="0" />
+                    <Button Grid.Column="1" Content="Choose a voice" Style="{StaticResource LinkButton}"
+                            AutomationProperties.AutomationId="ChooseVoice" Click="ChooseVoice_Click" />
+                </Grid>
+                <TextBox x:Name="VoiceIdBox" Style="{StaticResource Field}"
                          Text="{Binding ElevenLabsVoiceId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <!-- Why the Windows voice is speaking this run (ElevenLabs refused this voice). -->
+                <TextBlock Text="{Binding CloudVoiceProblem}" FontSize="12" Foreground="{StaticResource Error}" Margin="0,4,0,0"
+                           TextWrapping="Wrap" AutomationProperties.AutomationId="CloudVoiceProblem"
+                           Visibility="{Binding CloudVoiceProblem, Converter={StaticResource NullToCollapsed}}" />
+                <!-- The account's voices: ones the plan can't use through the API say so and can't be picked. -->
+                <Border x:Name="VoicesPanel" Visibility="Collapsed" Margin="0,8,0,0" Padding="4"
+                        Background="{StaticResource InputFill}" BorderBrush="{StaticResource ControlStroke}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusControl}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding VoicesMessage}" FontSize="12" Foreground="{StaticResource Error}" Margin="6,4"
+                                   TextWrapping="Wrap" Visibility="{Binding VoicesMessage, Converter={StaticResource NullToCollapsed}}" />
+                        <ListBox x:Name="VoicesList" AutomationProperties.AutomationId="ElevenLabsVoices"
+                                 ItemsSource="{Binding ElevenLabsVoices}" MaxHeight="200"
+                                 Background="Transparent" BorderThickness="0"
+                                 ItemContainerStyle="{StaticResource SessionRow}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 SelectionChanged="VoicesList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" Margin="0,6">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Usable}" Value="False">
+                                                        <Setter Property="Foreground" Value="{StaticResource TextTertiary}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
 
                 <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
                            Text="Keys are encrypted with your Windows account and stay on this PC." />

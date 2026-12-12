@@ -247,6 +247,88 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasSkills));
     }
 
+    // -- ElevenLabs voices --
+
+    /// <summary>A voice on the user's ElevenLabs account and whether their plan may use it through the API.</summary>
+    public sealed record VoiceChoice(string Id, string Name, string Category, bool Usable)
+    {
+        /// <summary>"Adam" or "Bella · Voice Library, needs a paid plan".</summary>
+        public string Display => Usable ? Name : $"{Name} · Voice Library, needs a paid plan";
+    }
+
+    /// <summary>
+    /// Voices the API lets every plan use: ElevenLabs' own (premade) and the user's own clones and
+    /// designs. Voices added from the Voice Library (professional, famous, high quality) need a paid plan.
+    /// </summary>
+    internal static bool UsableOnAnyPlan(string category) =>
+        category is "premade" or "cloned" or "generated";
+
+    public IReadOnlyList<VoiceChoice> ElevenLabsVoices { get; private set; } = Array.Empty<VoiceChoice>();
+
+    private string? _voicesMessage;
+
+    /// <summary>Why the voices couldn't be listed, or null.</summary>
+    public string? VoicesMessage
+    {
+        get => _voicesMessage;
+        private set { _voicesMessage = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>Why the Windows voice speaks instead of ElevenLabs this run (see <see cref="SpeechServices.CloudVoiceProblem"/>).</summary>
+    public string? CloudVoiceProblem => SpeechServices.CloudVoiceProblem;
+
+    /// <summary>Lists the voices on the account (GET /v1/voices; the key needs the Voices read permission).</summary>
+    public async Task LoadElevenLabsVoicesAsync(CancellationToken ct = default)
+    {
+        var key = _elevenLabsKeyIsSaved ? _secretsStore.Read(SecretsStore.ElevenLabsApiKey) ?? "" : _elevenLabsApiKey;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            VoicesMessage = "Paste your ElevenLabs key first.";
+            return;
+        }
+        VoicesMessage = null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.elevenlabs.io/v1/voices");
+            request.Headers.Add("xi-api-key", key.Trim());
+            using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                VoicesMessage = ElevenLabsProblem((int)response.StatusCode, body);
+                return;
+            }
+            ElevenLabsVoices = ParseVoices(body);
+            OnPropertyChanged(nameof(ElevenLabsVoices));
+            if (ElevenLabsVoices.Count == 0) VoicesMessage = "No voices on this account.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            VoicesMessage = FriendlyError("ElevenLabs", ex);
+        }
+    }
+
+    /// <summary>The voices of a /v1/voices answer, usable ones first, then by name.</summary>
+    internal static IReadOnlyList<VoiceChoice> ParseVoices(string json)
+    {
+        var list = new List<VoiceChoice>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("voices", out var voices) || voices.ValueKind != JsonValueKind.Array) return list;
+            foreach (var v in voices.EnumerateArray())
+            {
+                var id = v.TryGetProperty("voice_id", out var i) ? i.GetString() : null;
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                var name = v.TryGetProperty("name", out var n) ? n.GetString() ?? id : id;
+                var category = v.TryGetProperty("category", out var c) ? c.GetString() ?? "" : "";
+                list.Add(new VoiceChoice(id!, name!, category, UsableOnAnyPlan(category)));
+            }
+        }
+        catch (JsonException) { }
+        return list.OrderByDescending(v => v.Usable).ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     // -- Knowledge sharing --
 
     private string _knowledgeShareRepo = "";
@@ -665,6 +747,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         // Write non-secret settings.
         _settingsStore.LlmProvider = _selectedProvider;
         _settingsStore.LlmModel = _selectedModel;
+        if (_settingsStore.ElevenLabsVoiceId != _elevenLabsVoiceId) SpeechServices.CloudVoiceProblem = null; // tried again
         _settingsStore.ElevenLabsVoiceId = _elevenLabsVoiceId;
         _settingsStore.MicrophoneDeviceId = _selectedMicrophoneDeviceId;
         _settingsStore.SpeakerDeviceId = _selectedSpeakerDeviceId;

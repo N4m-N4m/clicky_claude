@@ -7,6 +7,13 @@ namespace Clicky.Companion;
 /// </summary>
 public static class SpeechServices
 {
+    /// <summary>
+    /// Why the cloud voice isn't the one speaking, when it failed this run ("this voice needs a paid
+    /// plan…"); null when it works or wasn't tried. Set by the app, shown on Settings → Voice,
+    /// cleared when settings are saved (a new voice is tried again).
+    /// </summary>
+    public static string? CloudVoiceProblem { get; set; }
+
     public const string Auto = "auto";
     public const string Off = "off";
 

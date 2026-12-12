@@ -329,7 +329,7 @@ public partial class App : Application
         _companionManager.OpenSettingsRequested += OnPipelineKeyError;
         _companionManager.TypedPromptRequested += (_, _) => ShowPromptBox();
         _companionManager.AgentTaskRequested += task => Dispatcher.InvokeAsync(() => StartAgentTask(task.Goal, activate: false));
-        _companionManager.GuideRequested += guide => Dispatcher.InvokeAsync(() => StartGuide(guide.Goal, guide.Speak, guide.Prompt));
+        _companionManager.GuideRequested += guide => Dispatcher.InvokeAsync(() => StartGuide(guide.Goal, guide.Speak, guide.Prompt, intro: guide.Intro));
         _companionManager.MarkupRequested += (_, _) => StartMarkup(fromPromptBox: false);
         _companionManager.Start();
 
@@ -597,7 +597,7 @@ public partial class App : Application
     /// records how far it got). <paramref name="prompt"/> is what the user said, when
     /// the chat handed the turn over; <paramref name="plan"/> replays an earlier plan.
     /// </summary>
-    private void StartGuide(string goal, bool speak, string? prompt = null, IReadOnlyList<string>? plan = null)
+    private void StartGuide(string goal, bool speak, string? prompt = null, IReadOnlyList<string>? plan = null, string? intro = null)
     {
         _guide?.Stop();
         _guide?.Dispose();
@@ -624,7 +624,10 @@ public partial class App : Application
             learnApp: window is null || _appMapper is null ? null
                 : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct), muted: !speak,
             research: window is null || _appMapper is null ? null
-                : (failed, status, ct) => _appMapper.ResearchAsync(window.Process, goal, failed, ResearchFolders(window.Process), status, ct));
+                : (failed, status, ct) => _appMapper.ResearchAsync(window.Process, goal, failed, ResearchFolders(window.Process), status, ct))
+        {
+            Intro = intro,
+        };
         guide.Closed += () => { if (_guide == guide) _guide = null; };
         // The card's expand button: the guide's session in the panel (its steps, their state, usage).
         guide.ExpandRequested += () =>
@@ -867,9 +870,11 @@ public partial class App : Application
     private void OnCloudVoiceFailed(Exception error)
     {
         DebugLog.Write("[VOICE] ElevenLabs failed, using the Windows voice", error);
+        SpeechServices.CloudVoiceProblem = SettingsViewModel.ElevenLabsProblem(error);
         if (_toldCloudVoiceFailed) return;
         _toldCloudVoiceFailed = true;
         var why = SettingsViewModel.ElevenLabsProblem(error);
+        SpeechServices.CloudVoiceProblem = why;
         Dispatcher.InvokeAsync(() => _trayIconManager?.ShowNotification(
             "Speaking with the Windows voice", why + " Change it in Settings → Voice.", isError: true));
     }

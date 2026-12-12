@@ -171,6 +171,9 @@ public partial class IslandWindow : Window, IReportState, ICopySource
                 };
                 if (_page == PanelPage.Settings)
                 {
+                    if (design == "panel-settings-voice")
+                        SpeechServices.CloudVoiceProblem = SettingsViewModel.ElevenLabsProblem(402,
+                            "{\"detail\":{\"status\":\"payment_required\",\"code\":\"paid_plan_required\"}}");
                     SettingsPage.Load(SettingsFactory(), vm);
                     var accounts = DesignData.SampleAccounts();
                     SettingsPage.ShowAccounts(accounts, null);
@@ -209,6 +212,7 @@ public partial class IslandWindow : Window, IReportState, ICopySource
     public IslandWindow(CompanionViewModel viewModel, bool speechAvailable)
     {
         InitializeComponent();
+        UpdateSpeakReplyIcon();
         _viewModel = viewModel;
         DataContext = viewModel;
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4 };
@@ -375,6 +379,20 @@ public partial class IslandWindow : Window, IReportState, ICopySource
 
     /// <summary>Whether the user wants replies (and guide steps) read aloud.</summary>
     public bool SpeakReplies => _speechAvailable && SpeakReplyCheck.IsChecked == true;
+
+    // Segoe MDL2 Assets: Volume and Mute, the same pair as the guide card's button.
+    private static readonly string SpeakerGlyph = char.ConvertFromUtf32(0xE767);
+    private static readonly string MutedGlyph = char.ConvertFromUtf32(0xE74F);
+
+    private void SpeakReply_Changed(object sender, RoutedEventArgs e) => UpdateSpeakReplyIcon();
+
+    private void UpdateSpeakReplyIcon()
+    {
+        var on = SpeakReplyCheck.IsChecked == true;
+        SpeakReplyIcon.Text = on ? SpeakerGlyph : MutedGlyph;
+        SpeakReplyCheck.ToolTip = on ? "Replies are read aloud. Click to stop." : "Replies aren't read aloud. Click to hear them.";
+        System.Windows.Automation.AutomationProperties.SetName(SpeakReplyCheck, on ? "Speak reply: on" : "Speak reply: off");
+    }
 
     /// <summary>Raised when the user asks to run a recorded guide again (session page).</summary>
     public event Action<TurnRef>? ReplayGuideRequested;

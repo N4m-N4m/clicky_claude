@@ -79,8 +79,25 @@ internal sealed class GuideController : IGuideView, IDisposable
 
     public bool IsRunning => !_session.IsFinished;
 
+    /// <summary>What the chat said when it handed over; read before the first step.</summary>
+    public string? Intro { get; init; }
+
+    private Task _introSpoken = Task.CompletedTask;
+    private CancellationTokenSource? _waiting;
+
     public void Start()
     {
+        if (!string.IsNullOrWhiteSpace(Intro) && !_muted)
+        {
+            _lastSpoken = Intro;
+            var cts = _speech = new CancellationTokenSource();
+            _introSpoken = Task.Run(async () =>
+            {
+                try { await _voice.SpeakAsync(Intro!, cts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { DebugLog.Write("[GUIDE] speech failed", ex); }
+            });
+        }
         _card.Show();
         _card.PlaceOnCursorMonitor();
         _watcher = new UserInputWatcher(OnUserInput);
@@ -221,11 +238,21 @@ internal sealed class GuideController : IGuideView, IDisposable
     {
         _lastSpoken = text;
         if (_muted) return;
-        _speech?.Cancel();
+        // The intro is let finish (the first step comes while it may still be playing);
+        // anything else said is replaced by what is newer.
+        var intro = _introSpoken;
+        if (intro.IsCompleted) _speech?.Cancel();
+        else _waiting?.Cancel(); // a newer line replaces one still waiting for the intro
         var cts = _speech = new CancellationTokenSource();
+        if (!intro.IsCompleted) _waiting = cts;
         _ = Task.Run(async () =>
         {
-            try { await _voice.SpeakAsync(text, cts.Token).ConfigureAwait(false); }
+            try
+            {
+                await intro.ConfigureAwait(false);
+                if (cts.IsCancellationRequested) return;
+                await _voice.SpeakAsync(text, cts.Token).ConfigureAwait(false);
+            }
             catch (OperationCanceledException) { }
             catch (Exception ex) { DebugLog.Write("[GUIDE] speech failed", ex); }
         });

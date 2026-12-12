@@ -502,9 +502,12 @@ public sealed class GuideSession : IDisposable
     /// <summary>The user wants the next step without doing this one.</summary>
     public Task SkipAsync() => EvaluateCoreAsync(null, SkipTrigger, skip: true);
 
+    private bool _stoppedByUser;
+
     public void Stop()
     {
         if (IsFinished) return;
+        _stoppedByUser = true;
         Finish("Guide stopped.", success: false);
     }
 
@@ -817,7 +820,13 @@ public sealed class GuideSession : IDisposable
         _view.ShowStep(_index + 1, _plan.Count, step.Instruction, hint ?? step.Detail);
         _view.ShowStatus(missed ? "Not quite yet. Your turn" : "Your turn");
         if (changed) _view.Speak(step.Instruction);
+        // A missed step's hint ("hold Ctrl while clicking the row") is what the user needs to hear;
+        // the same hint isn't repeated.
+        else if (missed && hint is { Length: > 0 } && hint != _spokenHint) _view.Speak(hint);
+        _spokenHint = changed ? null : hint ?? _spokenHint;
     }
+
+    private string? _spokenHint;
 
     /// <summary>Rings the current step's target; a repeated step aimed at about the same place keeps the ring still.</summary>
     private void Point(PointDirective? point, IReadOnlyList<CapturedScreen> screens)
@@ -849,7 +858,8 @@ public sealed class GuideSession : IDisposable
         DebugLog.Write($"[GUIDE] finished success={success} steps={_index}/{_plan.Count} retries={Retries} replans={Replans}");
         _view.ClearPointer();
         _view.ShowFinished(message, success);
-        if (success) _view.Speak(message);
+        // How it ended is said aloud too (done, or why it couldn't go on), unless the user stopped it.
+        if (!_stoppedByUser) _view.Speak(message);
         Ended?.Invoke();
     }
 

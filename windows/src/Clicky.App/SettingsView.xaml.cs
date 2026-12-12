@@ -71,6 +71,26 @@ public partial class SettingsView : UserControl
         if (picked.Tab is not null) ShowCategory(picked.Which);
     }
 
+    private async void ChooseVoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        VoicesPanel.Visibility = Visibility.Visible;
+        await _viewModel.LoadElevenLabsVoicesAsync();
+    }
+
+    private void VoicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_viewModel is null || VoicesList.SelectedItem is not SettingsViewModel.VoiceChoice voice) return;
+        if (!voice.Usable)
+        {
+            VoicesList.SelectedItem = null; // the plan can't use it through the API: picking it would fail again
+            return;
+        }
+        _viewModel.ElevenLabsVoiceId = voice.Id;
+        VoicesPanel.Visibility = Visibility.Collapsed;
+        VoiceIdBox.Focus();
+    }
+
     private void OpenSkillsFolder_Click(object sender, RoutedEventArgs e)
     {
         try

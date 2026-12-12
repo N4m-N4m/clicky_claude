@@ -69,4 +69,21 @@ public class VoiceFallbackTests
         Assert.Contains("pNInz6obpgDQGcFmaJgB", why);
         Assert.StartsWith("Couldn't reach ElevenLabs", SettingsViewModel.ElevenLabsProblem(new HttpRequestException("No such host is known")));
     }
+
+    [Fact]
+    public void VoicePicker_PutsVoicesThePlanCanUseFirst_AndMarksLibraryVoices()
+    {
+        var json = """
+            {"voices":[
+              {"voice_id":"lib1","name":"Zed","category":"professional"},
+              {"voice_id":"adam","name":"Adam","category":"premade"},
+              {"voice_id":"mine","name":"My clone","category":"cloned"}]}
+            """;
+        var voices = SettingsViewModel.ParseVoices(json);
+
+        Assert.Equal(new[] { "adam", "mine", "lib1" }, voices.Select(v => v.Id));
+        Assert.Equal("Zed · Voice Library, needs a paid plan", voices[2].Display);
+        Assert.Equal("Adam", voices[0].Display);
+        Assert.Empty(SettingsViewModel.ParseVoices("not json"));
+    }
 }

@@ -629,6 +629,26 @@ public class MarkupAndGuideTests
     }
 
     [Fact]
+    public async Task Guide_SaysWhyItEnded_ButNotWhenTheUserStoppedIt()
+    {
+        var view = new RecordingView();
+        using (var guide = new GuideSession("x", new ScriptedLlm("planner", """{"status":"stuck","message":"That add-on isn't installed."}"""),
+                   new ScriptedLlm("checker"), _ => Task.FromResult(Screens), view, (_, _) => Task.CompletedTask))
+        {
+            await guide.StartAsync();
+            await Settle();
+        }
+        Assert.Contains("say: That add-on isn't installed.", view.Log);
+
+        var stopped = new RecordingView();
+        using var other = NewSession(new ScriptedLlm("planner", ThreeStepPlan), new ScriptedLlm("checker"), stopped);
+        await other.StartAsync();
+        await Settle();
+        other.Stop();
+        Assert.DoesNotContain("say: Guide stopped.", stopped.Log);
+    }
+
+    [Fact]
     public void PlannerIsTold_ToAskForResearchInsteadOfGuessing() =>
         Assert.Contains("apps and add-ons do more than the screen shows", GuideProtocol.PlannerPrompt);
 

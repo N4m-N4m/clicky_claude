@@ -317,11 +317,14 @@
                                     AutomationProperties.AutomationId="DrawButton"
                                     Grid.Column="1"
                                     Style="{StaticResource QuietButton}"
-                                    Content="Draw"
                                     ToolTip="Draw on the screen or select areas to show what you mean (AltGr + Right Win)"
                                     VerticalAlignment="Top"
                                     Margin="10,-2,0,0"
-                                    Click="Draw_Click" />
+                                    Padding="7,4"
+                                    AutomationProperties.Name="Draw"
+                                    Click="Draw_Click">
+                                <TextBlock Text="&#xE70F;" FontFamily="{StaticResource IconFont}" FontSize="12" />
+                            </Button>
                             <!-- Card only: grow into the panel (sessions, settings, knowledge). -->
                             <Button x:Name="ExpandButton"
                                     AutomationProperties.AutomationId="ExpandButton"
@@ -360,11 +363,16 @@
                         <Border Height="1" Background="{StaticResource Divider}" Margin="20,0" />
                         <Grid Margin="20,10,20,12">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                <CheckBox x:Name="SpeakReplyCheck"
-                                          AutomationProperties.AutomationId="SpeakReplyCheck"
-                                          Style="{StaticResource QuietCheck}"
-                                          Content="Speak reply"
-                                          VerticalAlignment="Center" />
+                                <!-- Read replies aloud: the same speaker icon as the guide card's mute button. -->
+                                <ToggleButton x:Name="SpeakReplyCheck"
+                                              AutomationProperties.AutomationId="SpeakReplyCheck"
+                                              Style="{StaticResource IconToggle}"
+                                              Padding="7,4"
+                                              VerticalAlignment="Center"
+                                              Checked="SpeakReply_Changed"
+                                              Unchecked="SpeakReply_Changed">
+                                    <TextBlock x:Name="SpeakReplyIcon" FontFamily="{StaticResource IconFont}" FontSize="13" />
+                                </ToggleButton>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <Ellipse x:Name="StatusDot" Width="6" Height="6" Fill="{StaticResource Accent}"
