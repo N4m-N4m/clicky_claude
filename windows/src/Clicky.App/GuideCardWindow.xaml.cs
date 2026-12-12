@@ -22,12 +22,44 @@ public partial class GuideCardWindow : Window, IReportState
 
     public event Action? SkipRequested;
     public event Action? ExpandRequested;
+
+    /// <summary>The user muted (true) or unmuted (false) the spoken steps.</summary>
+    public event Action<bool>? MuteToggled;
+
+    private bool _muted;
+
+    /// <summary>Shows the mute button in its state; null hides it (no voice set up).</summary>
+    public void ShowVoice(bool? muted)
+    {
+        MuteButton.Visibility = muted is null ? Visibility.Collapsed : Visibility.Visible;
+        _muted = muted ?? false;
+        UpdateMuteButton();
+    }
+
+    // Segoe MDL2 Assets: Mute (speaker crossed out) and Volume.
+    private static readonly string MutedGlyph = char.ConvertFromUtf32(0xE74F);
+    private static readonly string SpeakerGlyph = char.ConvertFromUtf32(0xE767);
+
+    private void UpdateMuteButton()
+    {
+        MuteIcon.Text = _muted ? MutedGlyph : SpeakerGlyph;
+        MuteButton.ToolTip = _muted ? "Read the steps aloud" : "Stop reading the steps aloud";
+        System.Windows.Automation.AutomationProperties.SetName(MuteButton, _muted ? "Unmute" : "Mute");
+    }
+
+    private void Mute_Click(object sender, RoutedEventArgs e)
+    {
+        _muted = !_muted;
+        UpdateMuteButton();
+        MuteToggled?.Invoke(_muted);
+    }
     public event Action? StopRequested;
 
     /// <summary>Design-time only.</summary>
     public GuideCardWindow() : this("export this document as a PDF")
     {
         ShowStep(2, 6, "Click Export in the left menu", "It's below Share, near the bottom.");
+        ShowVoice(false);
         ShowStatus("Your turn");
         // WpfSnapshot --datacontext DesignData::GuideFinished renders the ended card with its rate row.
         DataContextChanged += (_, e) =>
@@ -117,7 +149,7 @@ public partial class GuideCardWindow : Window, IReportState
         if (!IsVisible || PresentationSource.FromVisual(this) is null) return;
         var physical = ClickyWindows.CursorPosition();
         var pointer = PointFromScreen(new Point(physical.X, physical.Y));
-        var controls = new FrameworkElement[] { ExpandButton, StopButton, SkipButton, Review, Grip, Header }
+        var controls = new FrameworkElement[] { MuteButton, ExpandButton, StopButton, SkipButton, Review, Grip, Header }
             .Where(c => c.IsVisible)
             .Select(BoundsOf);
         var typing = Review.IsVisible && Review.IsKeyboardFocusWithin;

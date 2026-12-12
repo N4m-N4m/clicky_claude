@@ -898,13 +898,29 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// The same, read from the client's error text ("ElevenLabs TTS failed (402): {json}"),
+    /// for speech that failed mid-turn rather than in the Settings test.
+    /// </summary>
+    public static string ElevenLabsProblem(Exception error)
+    {
+        var text = error.Message;
+        var open = text.IndexOf('(');
+        var close = open < 0 ? -1 : text.IndexOf(')', open);
+        var status = open >= 0 && close > open && int.TryParse(text[(open + 1)..close], out var code) ? code : 0;
+        var json = text.IndexOf('{');
+        return status == 0 && json < 0
+            ? FriendlyError("ElevenLabs", error)
+            : ElevenLabsProblem(status, json < 0 ? null : text[json..]);
+    }
+
+    /// <summary>
     /// What an ElevenLabs error means for the user. Its body names the cause
     /// (<c>{"detail":{"status":"missing_permissions","message":"…"}}</c>); the status code alone can't
     /// tell a wrong key from a key without speech access or a voice that doesn't exist.
     /// </summary>
-    internal static string ElevenLabsProblem(int statusCode, string? body)
+    public static string ElevenLabsProblem(int statusCode, string? body)
     {
-        string? status = null, message = null;
+        string? status = null, message = null, code = null;
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
@@ -914,6 +930,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 if (detail.ValueKind == System.Text.Json.JsonValueKind.Object)
                 {
                     status = detail.TryGetProperty("status", out var st) ? st.GetString() : null;
+                    code = detail.TryGetProperty("code", out var cd) && cd.ValueKind == System.Text.Json.JsonValueKind.String ? cd.GetString() : null;
                     message = detail.TryGetProperty("message", out var m) ? m.GetString() : null;
                 }
                 else if (detail.ValueKind == System.Text.Json.JsonValueKind.String)
@@ -930,6 +947,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             "missing_permissions" => "This key isn't allowed to make speech. In ElevenLabs, edit the key and turn on Text to Speech.",
             "voice_not_found" => "ElevenLabs has no voice with this voice ID — check the voice ID below.",
             "quota_exceeded" => "Your ElevenLabs credits are used up for this month.",
+            // A Voice Library voice: free plans can only use ElevenLabs' own default voices through the API.
+            "payment_required" when code == "paid_plan_required" || (message?.Contains("library voices", StringComparison.OrdinalIgnoreCase) ?? false)
+                => "This voice is from the ElevenLabs Voice Library, which needs a paid plan. Use one of ElevenLabs' default voices (for example Adam: pNInz6obpgDQGcFmaJgB) or upgrade.",
+            "payment_required" => "ElevenLabs needs a paid plan for this — " + (message ?? "check your subscription."),
             "detected_unusual_activity" => "ElevenLabs paused free use for this account (unusual activity). A paid plan lifts it.",
             _ when message is { Length: > 0 } => $"ElevenLabs: {message}",
             _ => FriendlyError("ElevenLabs", statusCode),

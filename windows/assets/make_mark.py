@@ -1,4 +1,4 @@
-"""Clicky Claude's mark: an original eight-ray spark (long and short rays, rounded tips).
+"""Clicky Claude's mark: an original eight-ray spark (soft capsule rays, long and short, on a round centre).
 
 Writes clicky-mark.svg (the mark), clicky-app.svg (the app tile), clicky.ico (app and tray icon)
 and prints the XAML path data for Themes/Clicky.xaml. Run: python make_mark.py
@@ -11,8 +11,9 @@ TILE_TOP = (0x33, 0x31, 0x2D)
 TILE_BOTTOM = (0x1C, 0x1B, 0x19)
 C = 12.0  # centre of the 24x24 box
 ROTATE = -8.0  # a slight turn, so the spark reads as moving rather than a plus/cross
-RAYS = [(11.3, 1.05), (7.8, 0.85)] * 4  # (length, tip radius): long and short alternate
-BASE_HALF = 1.45  # half width of each ray at the centre: wider than the tip, so rays taper
+RAYS = [(11.0, 1.55), (9.0, 1.45)] * 4  # (length, tip radius): long and short alternate, close in length so it reads soft
+BASE_HALF = 1.7  # half width at the centre: close to the tip radius, so each ray is a soft capsule, not a needle
+CORE = 3.2  # a round centre: rays meet in a curve instead of sharp notches
 
 
 def ray_outline(angle_deg, length, tip_r, steps=10):
@@ -30,22 +31,28 @@ def ray_outline(angle_deg, length, tip_r, steps=10):
     return pts, (ux, uy, px, py, tip_c)
 
 
-def svg_ray(angle_deg, length, tip_r):
-    _, (ux, uy, px, py, tc) = ray_outline(angle_deg, length, tip_r)
-    b1 = (C + px * BASE_HALF - ux, C + py * BASE_HALF - uy)
-    t1 = (tc[0] + px * tip_r, tc[1] + py * tip_r)
-    t2 = (tc[0] - px * tip_r, tc[1] - py * tip_r)
-    b2 = (C - px * BASE_HALF - ux, C - py * BASE_HALF - uy)
-    f = lambda p: f"{p[0]:.2f},{p[1]:.2f}"
-    return f"M{f(b1)} L{f(t1)} A{tip_r:.2f},{tip_r:.2f} 0 0 1 {f(t2)} L{f(b2)} Z"
-
-
 def rays():
     for i, (length, tip) in enumerate(RAYS):
         yield ROTATE + i * 360 / len(RAYS) - 90, length, tip
 
 
-path = " ".join(svg_ray(a, l, t) for a, l, t in rays())
+def area(pts):
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1])) / 2
+
+
+def outline_path(pts, clockwise):
+    """One closed outline as path data, wound one way: with nonzero fill, outlines wound the same
+    way add up where they overlap instead of cancelling into holes."""
+    if (area(pts) > 0) != clockwise:
+        pts = pts[::-1]
+    return "M" + " L".join(f"{x:.2f},{y:.2f}" for x, y in pts) + " Z"
+
+
+# The same outlines the icons are drawn from (not SVG arcs, whose sweep direction once
+# turned every tip inward), so the vector mark and the icons can't drift apart.
+core_pts = [(C + CORE * math.cos(2 * math.pi * i / 48), C + CORE * math.sin(2 * math.pi * i / 48)) for i in range(48)]
+path = " ".join([outline_path(ray_outline(a, l, t, steps=16)[0], True) for a, l, t in rays()]
+                + [outline_path(core_pts, True)])
 
 with open("clicky-mark.svg", "w", encoding="utf-8") as f:
     f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="240" height="240">\n'
@@ -84,6 +91,8 @@ def render(size, tile):
     for a, l, t in rays():
         pts, _ = ray_outline(a, l, t, steps=24)
         d.polygon([(off + x * scale, off + y * scale) for x, y in pts], fill=ACCENT + (255,))
+    r = CORE * scale
+    d.ellipse([off + C * scale - r, off + C * scale - r, off + C * scale + r, off + C * scale + r], fill=ACCENT + (255,))
     return img.resize((size, size), Image.LANCZOS)
 
 

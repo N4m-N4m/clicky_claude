@@ -45,9 +45,10 @@ internal sealed class GuideController : IGuideView, IDisposable
     /// <param name="learnApp">Clicky's notes about the app in front (mapping it first when needed).</param>
     public GuideController(string goal, ILlmClient planner, ILlmClient checker, ISpeechSynthesizer voice,
         OverlayWindowManager? overlay, Dispatcher ui, IReadOnlyList<string>? plan = null,
-        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null)
+        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null, bool muted = false)
     {
         _ui = ui;
+        _muted = muted;
         _overlay = overlay;
         _voice = voice;
         _planner = planner;
@@ -55,6 +56,9 @@ internal sealed class GuideController : IGuideView, IDisposable
         _card = new GuideCardWindow(goal);
         _card.SkipRequested += () => _ = _session!.SkipAsync();
         _card.ExpandRequested += () => ExpandRequested?.Invoke();
+        // No voice at all (no speech set up): no button. Otherwise it starts as the chat's Speak reply said.
+        _card.ShowVoice(voice is NullSpeechSynthesizer ? null : muted);
+        _card.MuteToggled += SetMuted;
         _card.StopRequested += () =>
         {
             if (_session!.IsFinished) Close();
@@ -190,8 +194,32 @@ internal sealed class GuideController : IGuideView, IDisposable
         _card.ShowFinished(message, success);
     });
 
+    private bool _muted;
+    private string? _lastSpoken;
+
+    /// <summary>
+    /// The card's mute button: muting stops what is being said; unmuting says the current
+    /// step, so the user doesn't wait for the next one to hear anything.
+    /// </summary>
+    private void SetMuted(bool muted)
+    {
+        _muted = muted;
+        DebugLog.Write($"[GUIDE] voice {(muted ? "muted" : "on")}");
+        if (muted)
+        {
+            _speech?.Cancel();
+            _voice.StopPlayback();
+        }
+        else if (_lastSpoken is { } current)
+        {
+            Speak(current);
+        }
+    }
+
     public void Speak(string text)
     {
+        _lastSpoken = text;
+        if (_muted) return;
         _speech?.Cancel();
         var cts = _speech = new CancellationTokenSource();
         _ = Task.Run(async () =>

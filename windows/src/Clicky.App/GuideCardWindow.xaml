@@ -67,6 +67,12 @@
                 <local:TurnReview x:Name="Review" Margin="-6,0,8,0" Visibility="Collapsed"
                                   VerticalAlignment="Top" Submitted="Review_Submitted" />
                 <StackPanel x:Name="Buttons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                    <!-- Hear the steps or not; the icon shows the state (speaker on, speaker crossed out). -->
+                    <Button x:Name="MuteButton" AutomationProperties.AutomationId="GuideMuteButton"
+                            Style="{StaticResource QuietButton}" Focusable="False" Padding="7,4" Margin="0,0,2,0"
+                            VerticalAlignment="Center" Visibility="Collapsed" Click="Mute_Click">
+                        <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="{StaticResource IconFont}" FontSize="12" />
+                    </Button>
                     <!-- The whole guide in Clicky's panel: every step and its state, usage, replay. -->
                     <Button x:Name="ExpandButton" AutomationProperties.AutomationId="GuideExpandButton"
                             AutomationProperties.Name="Open in Clicky"

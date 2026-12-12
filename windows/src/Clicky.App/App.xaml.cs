@@ -616,11 +616,13 @@ public partial class App : Application
         _markup?.Clear();
         _promptBox?.SetMarks(null);
 
-        var voice = speak && _companionManager?.SpeechOutputAvailable == true ? BuildTtsClient() : new NullSpeechSynthesizer();
+        // The voice is ready whenever speech is set up, so the card's unmute works even when the
+        // guide starts silent (Speak reply off).
+        var voice = _companionManager?.SpeechOutputAvailable == true ? BuildTtsClient() : new NullSpeechSynthesizer();
         var guide = new GuideController(goal, BuildLlmClient(), BuildFastLlmClient(GuideProtocol.CheckerPrompt),
             voice, _overlayManager, Dispatcher, plan,
             learnApp: window is null || _appMapper is null ? null
-                : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct));
+                : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct), muted: !speak);
         guide.Closed += () => { if (_guide == guide) _guide = null; };
         // The card's expand button: the guide's session in the panel (its steps, their state, usage).
         guide.ExpandRequested += () =>
@@ -803,20 +805,43 @@ public partial class App : Application
         {
             case SpeechServices.ElevenLabs:
                 var key = _secretsStore!.Read(SecretsStore.ElevenLabsApiKey) ?? "";
-                return new ElevenLabsTtsClient(key, _settingsStore.ElevenLabsVoiceId, outputDeviceId);
+                // A refused cloud voice (a library voice on a free plan, no credits) falls back to
+                // a Windows voice instead of going silent, and the user is told why once per run.
+                var cloud = new FallbackSpeechSynthesizer(
+                    new ElevenLabsTtsClient(key, _settingsStore.ElevenLabsVoiceId, outputDeviceId),
+                    () => BuildWindowsVoice(outputDeviceId));
+                cloud.FellBack += OnCloudVoiceFailed;
+                return cloud;
             case SpeechServices.WindowsVoice:
-                try
-                {
-                    return new WindowsSpeechSynthesizer(outputDeviceId, Environment.GetEnvironmentVariable("CLICKY_WINDOWS_VOICE"));
-                }
-                catch (Exception ex)
-                {
-                    DebugLog.Write("[VOICE] Windows speech synthesis unavailable", ex);
-                    return new NullSpeechSynthesizer();
-                }
+                return BuildWindowsVoice(outputDeviceId);
             default:
                 return new NullSpeechSynthesizer();
         }
+    }
+
+    private static ISpeechSynthesizer BuildWindowsVoice(string outputDeviceId)
+    {
+        try
+        {
+            return new WindowsSpeechSynthesizer(outputDeviceId, Environment.GetEnvironmentVariable("CLICKY_WINDOWS_VOICE"));
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("[VOICE] Windows speech synthesis unavailable", ex);
+            return new NullSpeechSynthesizer();
+        }
+    }
+
+    private bool _toldCloudVoiceFailed;
+
+    private void OnCloudVoiceFailed(Exception error)
+    {
+        DebugLog.Write("[VOICE] ElevenLabs failed, using the Windows voice", error);
+        if (_toldCloudVoiceFailed) return;
+        _toldCloudVoiceFailed = true;
+        var why = SettingsViewModel.ElevenLabsProblem(error);
+        Dispatcher.InvokeAsync(() => _trayIconManager?.ShowNotification(
+            "Speaking with the Windows voice", why + " Change it in Settings → Voice.", isError: true));
     }
 
     /// <summary>
