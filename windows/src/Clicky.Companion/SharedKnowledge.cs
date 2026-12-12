@@ -11,7 +11,7 @@ namespace Clicky.Companion;
 /// <c>apps\&lt;app&gt;\</c> folders with the same layout as the local ones.
 ///
 /// Only knowledge about the software is shared: an app folder's <see cref="AppProfiles.OverviewFile"/>,
-/// <see cref="AppProfiles.GuidesFile"/>, <c>behaviours\</c> and <c>scripts\</c>. The user's own
+/// <see cref="AppProfiles.GuidesFile"/>, <see cref="AppProfiles.ResearchFile"/>, <c>behaviours\</c> and <c>scripts\</c>. The user's own
 /// notes (any other file) stay on this PC, and everything shared is passed through
 /// <see cref="Scrub"/> first: user names, profile paths, emails, machine names and the names of
 /// the user's documents are taken out. Git runs with the user's own sign-in (git credential manager).
@@ -53,7 +53,8 @@ public sealed class SharedKnowledge
         if (parts.Length == 0) return false;
         if (parts.Length == 1)
             return parts[0].Equals(AppProfiles.OverviewFile, StringComparison.OrdinalIgnoreCase) ||
-                   parts[0].Equals(AppProfiles.GuidesFile, StringComparison.OrdinalIgnoreCase);
+                   parts[0].Equals(AppProfiles.GuidesFile, StringComparison.OrdinalIgnoreCase) ||
+                   parts[0].Equals(AppProfiles.ResearchFile, StringComparison.OrdinalIgnoreCase);
         return parts[0].Equals(BehavioursFolder, StringComparison.OrdinalIgnoreCase) ||
                parts[0].Equals(ScriptsFolder, StringComparison.OrdinalIgnoreCase);
     }

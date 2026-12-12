@@ -45,7 +45,8 @@ internal sealed class GuideController : IGuideView, IDisposable
     /// <param name="learnApp">Clicky's notes about the app in front (mapping it first when needed).</param>
     public GuideController(string goal, ILlmClient planner, ILlmClient checker, ISpeechSynthesizer voice,
         OverlayWindowManager? overlay, Dispatcher ui, IReadOnlyList<string>? plan = null,
-        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null, bool muted = false)
+        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null, bool muted = false,
+        Func<string, Action<string>, CancellationToken, Task<string?>>? research = null)
     {
         _ui = ui;
         _muted = muted;
@@ -66,7 +67,7 @@ internal sealed class GuideController : IGuideView, IDisposable
         };
         _session = new GuideSession(goal, planner, checker, CaptureAsync, this, plan: plan,
             appState: _ => AppStateProbe.SnapshotAsync(ClickyWindows.WorkingWindow()),
-            learnApp: learnApp);
+            learnApp: learnApp, research: research);
         _session.PlanChanged += steps => PlanChanged?.Invoke(steps);
         _session.Ended += () =>
         {

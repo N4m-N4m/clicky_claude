@@ -16,6 +16,11 @@ public sealed class AppProfiles
     public const string OverviewFile = "overview.md";
     public const string GuidesFile = "guides.md";
 
+    /// <summary>What a guide's research found out about doing things in the app (newest <see cref="ResearchKept"/>).</summary>
+    public const string ResearchFile = "research.md";
+
+    public const int ResearchKept = 12;
+
     /// <summary>Guides kept per app in <see cref="GuidesFile"/> (the newest).</summary>
     public const int GuidesKept = 20;
 
@@ -152,6 +157,35 @@ public sealed class AppProfiles
         return line.Length <= max ? line : line[..(max - 1)] + "…";
     }
 
+    /// <summary>
+    /// Keeps a research answer (a "## goal" section) in the app's <see cref="ResearchFile"/>, newest
+    /// last; an answer for the same heading replaces the older one.
+    /// </summary>
+    public void AddResearch(string app, string markdown, DateTimeOffset when)
+    {
+        const string nl = "\n";
+        var entry = markdown.Trim().ReplaceLineEndings(nl);
+        if (!entry.StartsWith("## ", StringComparison.Ordinal)) entry = "## " + entry;
+        var heading = entry.Split(nl)[0].Trim();
+        var path = Path.Combine(FolderFor(app), ResearchFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var entries = new List<string>();
+        if (File.Exists(path))
+        {
+            var old = File.ReadAllText(path).ReplaceLineEndings(nl);
+            var first = old.IndexOf(nl + "## ", StringComparison.Ordinal);
+            if (first >= 0)
+                entries.AddRange(old[(first + 1)..].Split(nl + "## ").Select(e => (e.StartsWith("## ") ? e : "## " + e).TrimEnd()));
+        }
+        entries.RemoveAll(e => e.Split(nl)[0].Trim().Equals(heading, StringComparison.OrdinalIgnoreCase));
+        entries.Add(entry + nl + nl + $"(looked into on {when:yyyy-MM-dd})");
+        var header = $"# How things are done in {app}" + nl + nl +
+                     "What Clicky found out when a guide couldn't plan from the screen alone. Newest last." + nl;
+        var kept = entries.Skip(Math.Max(0, entries.Count - ResearchKept));
+        File.WriteAllText(path + ".tmp", header + nl + string.Join(nl + nl, kept) + nl);
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
     /// <summary>Moves notes from the old one-file-per-app layout into their folders (once per instance).</summary>
     private void Migrate()
     {
@@ -207,9 +241,10 @@ public sealed class AppMapper
     /// The guide card's text while an app is mapped (<c>GuideCardWindow.ShowPreparing</c> reads it):
     /// "Getting to know {app} first: {now}", then "why …", "done …" and "time m:ss" lines.
     /// </summary>
-    public static string Progress(string app, string now, string? why, IReadOnlyList<string> done, TimeSpan elapsed)
+    public static string Progress(string app, string now, string? why, IReadOnlyList<string> done, TimeSpan elapsed,
+        string? title = null)
     {
-        var sb = new System.Text.StringBuilder($"Getting to know {app} first: {now}");
+        var sb = new System.Text.StringBuilder($"{title ?? $"Getting to know {app} first"}: {now}");
         if (!string.IsNullOrWhiteSpace(why)) sb.Append("\nwhy ").Append(why);
         foreach (var d in done) sb.Append("\ndone ").Append(d);
         sb.Append("\ntime ").Append($"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
@@ -277,53 +312,11 @@ public sealed class AppMapper
         if (_profiles.Read(app)?.Trim() is { Length: > 0 }) return _profiles.ReadAll(app);
         lock (_failedThisRun) if (_failedThisRun.Contains(app)) return null;
 
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var done = new List<string>();
-        const string first = "once per app, before its first guide";
-        string now = first;
-        string? why = null;
-        void Report()
-        {
-            List<string> recent;
-            lock (done) recent = done.TakeLast(ProgressShown).ToList();
-            status(Progress(app, now, why, recent, clock.Elapsed));
-        }
-        Report();
         DebugLog.Write($"[MAP] start app={app}");
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeLimit);
-        var mcp = _workspace.Prepare();
-        var launch = new AgentTaskLaunch(
-            Prompt: BuildPrompt(app, windowTitle),
-            WorkingDirectory: _workspace.Root,
-            Model: _model(),
-            AgentName: null,
-            McpConfigPath: mcp,
-            AllowedTools: AllowedTools,
-            PermissionPromptTool: _workspace.McpScriptPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool,
-            AppendSystemPrompt: _workspace.SystemPromptAddition());
-
         try
         {
-            // A tick each few seconds keeps the elapsed time moving while one tool runs long.
-            using var ticker = new System.Threading.Timer(_ => Report(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
-            var finished = await _runner.RunAsync(launch, evt =>
-            {
-                switch (evt)
-                {
-                    case AgentTaskEvent.Step step:
-                        lock (done) if (now != first) done.Add(now);
-                        now = step.Description;
-                        Report();
-                        break;
-                    case AgentTaskEvent.Note note when FirstSentence(note.Text) is { Length: > 0 } said:
-                        // The agent's own words say why it does what it does next.
-                        why = said;
-                        Report();
-                        break;
-                }
-            }, limit.Token).ConfigureAwait(false);
-
+            var finished = await RunReadOnlyAsync(app, BuildPrompt(app, windowTitle), $"Getting to know {app} first",
+                "once per app, before its first guide", TimeLimit, null, status, ct).ConfigureAwait(false);
             var notes = finished.Result?.Trim() ?? "";
             var start = notes.IndexOf('#');
             if (finished.IsError || start < 0)
@@ -344,5 +337,127 @@ public sealed class AppMapper
             lock (_failedThisRun) _failedThisRun.Add(app);
             return null;
         }
+    }
+
+    /// <summary>A guide's research has longer to look: reading an add-on's code and docs takes a while.</summary>
+    public static readonly TimeSpan ResearchTimeLimit = TimeSpan.FromMinutes(4);
+
+    public static string BuildResearchPrompt(string app, string goal, string whatFailed) => $$"""
+        the user wants to do this in "{{app}}": {{goal}}
+
+        a step-by-step guide planned from the screen alone couldn't get there:
+        {{whatFailed}}
+
+        apps and add-ons don't show everything they can do on screen. find out how this is really done,
+        without changing anything (never click, type, run operators or edit files):
+        - read the feature's own code and docs when they are on this pc. for blender, add-ons live in
+          %APPDATA%\Blender Foundation\Blender\<version>\scriptsddons and extensions\<repo>\<name>: read
+          bl_info / blender_manifest.toml, the operators (bl_idname, bl_label, poll(), their properties and
+          what each option does), the panels that show them and any readme. other apps: their plugin or
+          script folders and help files.
+        - the app's mcp server when one is configured, for read-only questions (what is selected, which
+          operators exist).
+        - the manual, the add-on's page and forum answers on the web.
+
+        answer, as markdown under 45 lines, facts only:
+        - can it be done as the user asks? if not exactly, the closest way (another mode, option, tool or
+          add-on) and what it costs them.
+        - the exact route: where the command is (menu / panel / tab and its label), what must be selected
+          or active first and in which order, modifier keys, the options to set and their values.
+        - what makes it fail (poll conditions, required counts, modes) and how to tell it worked.
+        start with "## {{Clip(goal, 80)}}". never mention the user's files or what they are working on.
+        """;
+
+    /// <summary>
+    /// When a guide can't plan from the screen (or keeps going round the same route): an agent looks
+    /// into how the app really does it, read-only, and the answer goes to the planner. It is also
+    /// kept in the app's <see cref="AppProfiles.ResearchFile"/>, so the next guide there starts from it.
+    /// Null when the research found nothing or timed out.
+    /// </summary>
+    public async Task<string?> ResearchAsync(string app, string goal, string whatFailed, IReadOnlyList<string>? readFolders,
+        Action<string> status, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(app) || app == "?") return null;
+        DebugLog.Write($"[RESEARCH] start app={app}");
+        try
+        {
+            var finished = await RunReadOnlyAsync(app, BuildResearchPrompt(app, goal, whatFailed), $"Looking into how {app} does this",
+                "reading what the app and its add-ons can do", ResearchTimeLimit, readFolders, status, ct).ConfigureAwait(false);
+            var text = finished.Result?.Trim() ?? "";
+            var start = text.IndexOf("##", StringComparison.Ordinal);
+            if (finished.IsError || start < 0)
+            {
+                DebugLog.Write($"[RESEARCH] failed app={app} error={finished.IsError} chars={text.Length}");
+                return null;
+            }
+            text = text[start..].Trim();
+            try { _profiles.AddResearch(app, text, DateTimeOffset.Now); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { DebugLog.Write("[RESEARCH] could not save", ex); }
+            DebugLog.Write($"[RESEARCH] done app={app} chars={text.Length} seconds={finished.Duration.TotalSeconds:0}");
+            return text;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            DebugLog.Write($"[RESEARCH] timed out app={app}");
+            return null;
+        }
+    }
+
+    private static string Clip(string text, int max)
+    {
+        var line = text.ReplaceLineEndings(" ").Trim();
+        return line.Length <= max ? line : line[..(max - 1)] + "…";
+    }
+
+    /// <summary>
+    /// Runs one read-only agent (look, read, search; never act or control) and reports its progress
+    /// on the guide card: what it does now, why in its own words, what it did, and the time taken.
+    /// </summary>
+    private async Task<AgentTaskEvent.Finished> RunReadOnlyAsync(string app, string prompt, string title, string first,
+        TimeSpan timeLimit, IReadOnlyList<string>? readFolders, Action<string> status, CancellationToken ct)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var done = new List<string>();
+        string now = first;
+        string? why = null;
+        void Report()
+        {
+            List<string> recent;
+            lock (done) recent = done.TakeLast(ProgressShown).ToList();
+            status(Progress(app, now, why, recent, clock.Elapsed, title));
+        }
+        Report();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(timeLimit);
+        var mcp = _workspace.Prepare();
+        var launch = new AgentTaskLaunch(
+            Prompt: prompt,
+            WorkingDirectory: _workspace.Root,
+            Model: _model(),
+            AgentName: null,
+            McpConfigPath: mcp,
+            AllowedTools: AllowedTools,
+            PermissionPromptTool: _workspace.McpScriptPath is null ? null : AgentTaskRunner.DefaultPermissionPromptTool,
+            AppendSystemPrompt: _workspace.SystemPromptAddition(),
+            AddDirectories: readFolders);
+
+        // A tick each few seconds keeps the elapsed time moving while one tool runs long.
+        using var ticker = new System.Threading.Timer(_ => Report(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        return await _runner.RunAsync(launch, evt =>
+        {
+            switch (evt)
+            {
+                case AgentTaskEvent.Step step:
+                    lock (done) if (now != first) done.Add(now);
+                    now = step.Description;
+                    Report();
+                    break;
+                case AgentTaskEvent.Note note when FirstSentence(note.Text) is { Length: > 0 } said:
+                    // The agent's own words say why it does what it does next.
+                    why = said;
+                    Report();
+                    break;
+            }
+        }, limit.Token).ConfigureAwait(false);
     }
 }

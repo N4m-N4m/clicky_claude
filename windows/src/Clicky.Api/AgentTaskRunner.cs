@@ -13,7 +13,8 @@ public sealed record AgentTaskLaunch(
     string? McpConfigPath,
     IReadOnlyList<string> AllowedTools,
     string? PermissionPromptTool,
-    string? AppendSystemPrompt = null);
+    string? AppendSystemPrompt = null,
+    IReadOnlyList<string>? AddDirectories = null);
 
 /// <summary>Something that happened while an agent task ran.</summary>
 public abstract record AgentTaskEvent
@@ -246,6 +247,10 @@ public sealed class AgentTaskRunner
             args.AddRange(new[] { "--append-system-prompt", launch.AppendSystemPrompt! });
         if (launch.AllowedTools.Count > 0)
             args.AddRange(new[] { "--allowedTools", string.Join(",", launch.AllowedTools) });
+        // Folders outside the working folder the agent may read (an app's add-ons, its config).
+        foreach (var dir in launch.AddDirectories ?? Array.Empty<string>())
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                args.AddRange(new[] { "--add-dir", dir });
         return args;
     }
 }

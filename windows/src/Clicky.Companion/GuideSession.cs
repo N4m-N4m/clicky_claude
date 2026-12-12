@@ -121,6 +121,11 @@ public static class GuideProtocol
           nothing to point at (for example "type your name").
         - status "done": the screen shows the task is already complete. status "stuck": it can't be
           done from here (wrong app, missing feature, an error); message says what the user should do.
+        - apps and add-ons do more than the screen shows. when the plan depends on how a feature really
+          works (an add-on's options, what a command needs selected, a mode that isn't visible) and you
+          aren't sure, don't guess and don't fall back to the usual route the user's request already
+          rules out: answer status "stuck" and say in message exactly what you need to know. clicky then
+          looks into the app (its add-ons' code and docs, the web) and asks you again with what it found.
         - clicky's notes about the app (when given) say how it is built, what it calls things and where
           it shows state: use them. app state lines are read from the app itself through ui automation
           and are more reliable than the picture for window titles, open dialogs and menus.
@@ -351,6 +356,8 @@ public sealed class GuideSession : IDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<CancellationToken, Task<string?>>? _appState;
     private readonly Func<Action<string>, CancellationToken, Task<string?>>? _learnApp;
+    private readonly Func<string, Action<string>, CancellationToken, Task<string?>>? _research;
+    private bool _researched;
     private readonly List<string> _history = new();
     private readonly List<string> _problems = new();
     private string? _lastSeen;
@@ -379,6 +386,9 @@ public sealed class GuideSession : IDisposable
     /// <param name="appState">Reads the app's state through UI Automation (title, dialogs, focus) at each look.</param>
     /// <param name="learnApp">Runs once before planning: returns Clicky's notes about the app in front,
     /// mapping it first when it has none (reporting progress through the callback).</param>
+    /// <param name="research">Once per guide, when the planner is stuck or keeps going round the same
+    /// route: looks into how the app really does the goal (its add-ons' code and docs, the web) given
+    /// what failed, and returns what it found for the planner; null when it found nothing.</param>
     public GuideSession(
         string goal,
         ILlmClient planner,
@@ -388,9 +398,11 @@ public sealed class GuideSession : IDisposable
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         IReadOnlyList<string>? plan = null,
         Func<CancellationToken, Task<string?>>? appState = null,
-        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null)
+        Func<Action<string>, CancellationToken, Task<string?>>? learnApp = null,
+        Func<string, Action<string>, CancellationToken, Task<string?>>? research = null)
     {
         _goal = goal;
+        _research = research;
         _appState = appState;
         _learnApp = learnApp;
         _planner = planner;
@@ -641,6 +653,37 @@ public sealed class GuideSession : IDisposable
         return response.ToString();
     }
 
+    /// <summary>
+    /// Runs the research once per guide (see the constructor). Its answer joins the app notes both
+    /// models get, and the screen and app state are read again, since minutes may have passed.
+    /// Null when there is no research, it already ran, or it found nothing.
+    /// </summary>
+    private async Task<(IReadOnlyList<CapturedScreen> Screens, GuideContext Context)?> ResearchAsync(string? stuckMessage)
+    {
+        if (_research is null || _researched) return null;
+        _researched = true;
+        var failed = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(stuckMessage)) failed.AppendLine("- the planner: " + stuckMessage.Trim());
+        foreach (var problem in Problems) failed.AppendLine("- " + problem);
+        if (failed.Length == 0) failed.AppendLine("- the route to it isn't visible on screen");
+
+        string? found;
+        try { found = await _research(failed.ToString().TrimEnd(), _view.ShowPreparing, _stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { DebugLog.Write("[GUIDE] research failed", ex); return null; }
+        if (string.IsNullOrWhiteSpace(found)) return null;
+
+        NoteProblem("from the screen alone this didn't work; the research below says how the app really does it");
+        _appNotes = (_appNotes is { Length: > 0 } notes ? notes + Environment.NewLine + Environment.NewLine : "") +
+                    "--- what clicky looked into for this goal (trust it over guesses from the screen) ---" +
+                    Environment.NewLine + found.Trim();
+        _view.ShowStatus("Planning…");
+        var stateTask = ReadAppStateAsync();
+        var screens = Label(await _capture(_stop.Token).ConfigureAwait(false));
+        var state = await stateTask.ConfigureAwait(false);
+        return (screens, new GuideContext(_appNotes, state, _history.ToList()));
+    }
+
     /// <summary>Writes the plan (first time) or rewrites what is left of it (<paramref name="problem"/> says why).</summary>
     private async Task PlanAsync(IReadOnlyList<CapturedScreen> screens, string what, string? problem, GuideContext? context = null)
     {
@@ -654,8 +697,17 @@ public sealed class GuideSession : IDisposable
         }
         if (_replansWithoutProgress > MaxReplansWithoutProgress || Replans > MaxReplans)
         {
-            Finish(GiveUpMessage(), success: false);
-            return;
+            // Going round the same route: before giving up, find out how the app really does it.
+            if (Replans <= MaxReplans && await ResearchAsync(null).ConfigureAwait(false) is { } fresh)
+            {
+                _replansWithoutProgress = 0;
+                (screens, context) = fresh;
+            }
+            else
+            {
+                Finish(GiveUpMessage(), success: false);
+                return;
+            }
         }
 
         var completed = CompletedSteps;
@@ -677,6 +729,13 @@ public sealed class GuideSession : IDisposable
                 Finish(plan.Message ?? plan.Finish ?? "Looks like that's already done.", success: true);
                 return;
             case "stuck":
+                // What's on screen isn't enough: apps and add-ons do more than they show. Look into it
+                // once, then plan again with what was found; give up only when that didn't help.
+                if (await ResearchAsync(plan.Message).ConfigureAwait(false) is { } fresh)
+                {
+                    await PlanAsync(fresh.Screens, what, problem: null, fresh.Context).ConfigureAwait(false);
+                    return;
+                }
                 Finish(plan.Message ?? "I can't guide this from here.", success: false);
                 return;
         }

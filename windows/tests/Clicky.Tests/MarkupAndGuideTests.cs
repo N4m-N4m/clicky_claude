@@ -579,6 +579,80 @@ public class MarkupAndGuideTests
         Assert.Contains("during step 1: the user clicked 'File' (menu item)", checker.UserTexts[1]);
     }
 
+    // ---- research when the screen isn't enough ----
+
+    [Fact]
+    public async Task StuckPlanner_LooksIntoTheApp_ThenPlansWithWhatItFound()
+    {
+        var planner = new ScriptedLlm("planner",
+            """{"status":"stuck","message":"I can't see how Create New Panel builds from one loop plus a middle curve."}""",
+            ThreeStepPlan);
+        var checker = new ScriptedLlm("checker");
+        var view = new RecordingView();
+        var asked = new List<string>();
+        using var guide = new GuideSession("make a lens surface from one loop", planner, checker, _ => Task.FromResult(Screens), view,
+            (_, _) => Task.CompletedTask,
+            research: (failed, status, _) =>
+            {
+                asked.Add(failed);
+                status("Looking into how blender does this: reading operators");
+                return Task.FromResult<string?>("## lens\n- Surface Mesh: Create New Panel > Ngon mode takes one closed loop");
+            });
+
+        await guide.StartAsync();
+        await Settle();
+
+        var failed = Assert.Single(asked);
+        Assert.Contains("one loop plus a middle curve", failed);
+        Assert.Contains("preparing: Looking into how blender does this: reading operators", view.Log);
+        Assert.Equal(2, planner.UserTexts.Count);
+        Assert.Contains("Ngon mode takes one closed loop", planner.UserTexts[1]);
+        Assert.Contains("step 1/3: Click File", view.Log);
+        Assert.False(guide.IsFinished);
+    }
+
+    [Fact]
+    public async Task StuckPlanner_GivesUpWhenResearchFindsNothing_AndResearchesOnlyOnce()
+    {
+        var stuck = """{"status":"stuck","message":"No such feature."}""";
+        var planner = new ScriptedLlm("planner", stuck);
+        var view = new RecordingView();
+        var runs = 0;
+        using var guide = new GuideSession("x", planner, new ScriptedLlm("checker"), _ => Task.FromResult(Screens), view,
+            (_, _) => Task.CompletedTask, research: (_, _, _) => { runs++; return Task.FromResult<string?>(null); });
+
+        await guide.StartAsync();
+        await Settle();
+
+        Assert.Equal(1, runs);
+        Assert.Contains("finished False: No such feature.", view.Log);
+    }
+
+    [Fact]
+    public void PlannerIsTold_ToAskForResearchInsteadOfGuessing() =>
+        Assert.Contains("apps and add-ons do more than the screen shows", GuideProtocol.PlannerPrompt);
+
+    [Fact]
+    public void Research_IsKeptPerApp_SameGoalReplaced()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "clicky-research-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profiles = new AppProfiles(root);
+            profiles.AddResearch("blender", "## lens surface\n- old answer", new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+            profiles.AddResearch("blender", "## bevel\n- other", new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero));
+            profiles.AddResearch("blender", "## lens surface\n- new answer", new DateTimeOffset(2026, 12, 3, 0, 0, 0, TimeSpan.Zero));
+
+            var text = File.ReadAllText(Path.Combine(root, "blender", AppProfiles.ResearchFile));
+            Assert.DoesNotContain("old answer", text);
+            Assert.True(text.IndexOf("## bevel", StringComparison.Ordinal) < text.IndexOf("new answer", StringComparison.Ordinal));
+            Assert.Contains("(looked into on 2026-12-03)", text);
+            Assert.True(SharedKnowledge.IsShareable(AppProfiles.ResearchFile));
+            Assert.Contains("new answer", profiles.ReadAll("blender"));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
     // ---- routing backstop ----
 
     [Theory]

@@ -622,7 +622,9 @@ public partial class App : Application
         var guide = new GuideController(goal, BuildLlmClient(), BuildFastLlmClient(GuideProtocol.CheckerPrompt),
             voice, _overlayManager, Dispatcher, plan,
             learnApp: window is null || _appMapper is null ? null
-                : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct), muted: !speak);
+                : (status, ct) => _appMapper.NotesForAsync(window.Process, window.Title, status, ct), muted: !speak,
+            research: window is null || _appMapper is null ? null
+                : (failed, status, ct) => _appMapper.ResearchAsync(window.Process, goal, failed, ResearchFolders(window.Process), status, ct));
         guide.Closed += () => { if (_guide == guide) _guide = null; };
         // The card's expand button: the guide's session in the panel (its steps, their state, usage).
         guide.ExpandRequested += () =>
@@ -677,6 +679,34 @@ public partial class App : Application
         };
         _guide = guide;
         guide.Start();
+    }
+
+    /// <summary>
+    /// Folders a guide's research may read besides Clicky's own: the user's app settings folders
+    /// (where add-ons and plugins live, e.g. Blender's scriptsddons) and the app's install folder.
+    /// The research agent is read-only (look, read, search).
+    /// </summary>
+    private static IReadOnlyList<string> ResearchFolders(string process)
+    {
+        var folders = new List<string>
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        };
+        try
+        {
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(process))
+            {
+                using (p)
+                {
+                    if (p.MainModule?.FileName is { } exe && Path.GetDirectoryName(exe) is { } dir && !folders.Contains(dir))
+                        folders.Add(dir);
+                }
+                break;
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        return folders;
     }
 
     /// <summary>Starts an agent task and shows its progress in the prompt box.</summary>
