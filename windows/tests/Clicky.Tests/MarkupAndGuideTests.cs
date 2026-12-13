@@ -648,6 +648,32 @@ public class MarkupAndGuideTests
         Assert.DoesNotContain("say: Guide stopped.", stopped.Log);
     }
 
+    [Theory]
+    [InlineData(GuideStepProblem.AlreadyDone, "the check didn't see it", 2)]
+    [InlineData(GuideStepProblem.NotNeeded, "isn't needed", 2)]
+    [InlineData(GuideStepProblem.WrongPlace, "pointer was on the wrong place", 1)]
+    public async Task FlaggedStep_IsActedOn_AndRemembered(GuideStepProblem problem, string remembered, int stepAfter)
+    {
+        var planner = new ScriptedLlm("planner", ThreeStepPlan);
+        var checker = new ScriptedLlm("checker", """{"doneThrough":0,"onTrack":true,"point":{"x":10,"y":10,"screen":1,"label":"File"}}""",
+            """{"doneThrough":1,"onTrack":true}""");
+        var view = new RecordingView();
+        using var guide = NewSession(planner, checker, view);
+        await guide.StartAsync();
+        await Settle();
+
+        await guide.ReportStepAsync(problem);
+        await Settle();
+
+        Assert.Contains(guide.Problems, p => p.Contains(remembered));
+        Assert.Equal(stepAfter, guide.StepNumber);
+        // A wrong pointer asks the checker to look again with the user's words; the others move on.
+        if (problem == GuideStepProblem.WrongPlace)
+            Assert.Contains("pointed at the wrong place", Assert.Single(checker.UserTexts));
+        else
+            Assert.Contains(checker.UserTexts, t => t.Contains("previous step"));
+    }
+
     [Fact]
     public void PlannerIsTold_ToAskForResearchInsteadOfGuessing() =>
         Assert.Contains("apps and add-ons do more than the screen shows", GuideProtocol.PlannerPrompt);

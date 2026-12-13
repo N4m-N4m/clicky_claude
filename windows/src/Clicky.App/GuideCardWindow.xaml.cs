@@ -23,6 +23,27 @@ public partial class GuideCardWindow : Window, IReportState
     public event Action? SkipRequested;
     public event Action? ExpandRequested;
 
+    /// <summary>The user flagged the current step (wrong pointer, already done, not needed).</summary>
+    public event Action<Clicky.Companion.GuideStepProblem>? StepFlagged;
+
+    private void Flag_Click(object sender, RoutedEventArgs e)
+    {
+        if (FlagButton.ContextMenu is not { } menu) return;
+        menu.PlacementTarget = FlagButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void FlagItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.MenuItem { Tag: string tag } &&
+            Enum.TryParse<Clicky.Companion.GuideStepProblem>(tag, out var problem))
+        {
+            StepFlagged?.Invoke(problem);
+            ShowStatus("Thanks, looking again…");
+        }
+    }
+
     /// <summary>The user muted (true) or unmuted (false) the spoken steps.</summary>
     public event Action<bool>? MuteToggled;
 
@@ -149,7 +170,7 @@ public partial class GuideCardWindow : Window, IReportState
         if (!IsVisible || PresentationSource.FromVisual(this) is null) return;
         var physical = ClickyWindows.CursorPosition();
         var pointer = PointFromScreen(new Point(physical.X, physical.Y));
-        var controls = new FrameworkElement[] { MuteButton, ExpandButton, StopButton, SkipButton, Review, Grip, Header }
+        var controls = new FrameworkElement[] { FlagButton, MuteButton, ExpandButton, StopButton, SkipButton, Review, Grip, Header }
             .Where(c => c.IsVisible)
             .Select(BoundsOf);
         var typing = Review.IsVisible && Review.IsKeyboardFocusWithin;
@@ -222,6 +243,7 @@ public partial class GuideCardWindow : Window, IReportState
         // The plan is known up front, so the card says how far along the user is.
         StepText.Text = total > 1 ? $"Step {number} of {total}" : $"Step {number}";
         SkipButton.Visibility = Visibility.Visible;
+        FlagButton.Visibility = Visibility.Visible;
         InstructionText.Text = instruction;
         DetailText.Text = detail ?? "";
         DetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
@@ -247,6 +269,7 @@ public partial class GuideCardWindow : Window, IReportState
         DoneList.Visibility = view.Done.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         StatusText.Text = view.Elapsed is { Length: > 0 } elapsed ? $"Preparing · {elapsed}" : "Preparing…";
         SkipButton.Visibility = Visibility.Collapsed; // nothing to skip before the first step
+        FlagButton.Visibility = Visibility.Collapsed;
         KeepInPlace();
     }
 
@@ -285,6 +308,7 @@ public partial class GuideCardWindow : Window, IReportState
         DetailText.Visibility = Visibility.Collapsed;
         DoneList.Visibility = Visibility.Collapsed;
         SkipButton.Visibility = Visibility.Collapsed;
+        FlagButton.Visibility = Visibility.Collapsed;
         StopButton.Content = "Close";
         // The guide no longer needs the user's input elsewhere, so the card may take
         // focus: the rate row's comment box needs the keyboard.

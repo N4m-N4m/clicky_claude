@@ -1141,6 +1141,20 @@ public sealed class CompanionManager : IAsyncDisposable, IDisposable
     internal readonly record struct GeoTarget(string Label, double Latitude, double Longitude);
 
     /// <summary>
+    /// The user pressed Stop: the answer being written or spoken is dropped and Clicky is idle again.
+    /// </summary>
+    public void StopCurrentTurn()
+    {
+        DebugLog.Write("[TURN] stopped by the user");
+        CancelCurrentResponse();
+        _ = _dispatcher.InvokeAsync(() =>
+        {
+            if (_viewModel.VoiceState is VoiceState.Processing or VoiceState.Responding)
+                _viewModel.VoiceState = VoiceState.Idle;
+        });
+    }
+
+    /// <summary>
     /// Cancels any in-flight Claude request and TTS playback.
     /// </summary>
     private void CancelCurrentResponse()

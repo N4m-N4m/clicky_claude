@@ -67,6 +67,24 @@
                 <local:TurnReview x:Name="Review" Margin="-6,0,8,0" Visibility="Collapsed"
                                   VerticalAlignment="Top" Submitted="Review_Submitted" />
                 <StackPanel x:Name="Buttons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                    <!-- Something wrong with this step: the pointer, a missed click, a step not needed. -->
+                    <Button x:Name="FlagButton" AutomationProperties.AutomationId="GuideFlagButton" Visibility="Collapsed"
+                            AutomationProperties.Name="Problem with this step"
+                            Style="{StaticResource QuietButton}" Focusable="False" Padding="7,4" Margin="0,0,2,0"
+                            VerticalAlignment="Center" ToolTip="Something's wrong with this step"
+                            Click="Flag_Click">
+                        <TextBlock Text="&#xE7C1;" FontFamily="{StaticResource IconFont}" FontSize="12" />
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource ClickyMenu}">
+                                <MenuItem Style="{StaticResource ClickyMenuItem}" Header="It pointed at the wrong place"
+                                          Tag="WrongPlace" Click="FlagItem_Click" />
+                                <MenuItem Style="{StaticResource ClickyMenuItem}" Header="I already did this step"
+                                          Tag="AlreadyDone" Click="FlagItem_Click" />
+                                <MenuItem Style="{StaticResource ClickyMenuItem}" Header="This step isn't needed"
+                                          Tag="NotNeeded" Click="FlagItem_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <!-- Hear the steps or not; the icon shows the state (speaker on, speaker crossed out). -->
                     <Button x:Name="MuteButton" AutomationProperties.AutomationId="GuideMuteButton"
                             Style="{StaticResource QuietButton}" Focusable="False" Padding="7,4" Margin="0,0,2,0"

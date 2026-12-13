@@ -384,6 +384,15 @@
                                            VerticalAlignment="Center"
                                            FontSize="12"
                                            Foreground="{StaticResource TextTertiary}" />
+                                <!-- While Clicky thinks, speaks or runs a task: stop it, next to what it is doing. -->
+                                <Button x:Name="StopTurnButton"
+                                        AutomationProperties.AutomationId="StopTurnButton"
+                                        Style="{StaticResource QuietButton}"
+                                        Content="Stop"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed"
+                                        Click="StopTurn_Click" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
@@ -415,13 +424,19 @@
                                              Text="{Binding ResponseText, Mode=OneWay}"
                                              FontSize="14"
                                              Visibility="{Binding HasResponseText, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock x:Name="ErrorText"
-                                               AutomationProperties.AutomationId="ErrorText"
-                                               Text="{Binding LastError}"
-                                               FontSize="13"
-                                               Foreground="{StaticResource Error}"
-                                               TextWrapping="Wrap"
-                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                                    <!-- A failed reply (a usage limit, no connection) can be sent again from here. -->
+                                    <StackPanel Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock x:Name="ErrorText"
+                                                   AutomationProperties.AutomationId="ErrorText"
+                                                   Text="{Binding LastError}"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource Error}"
+                                                   TextWrapping="Wrap" />
+                                        <Button x:Name="RetryButton" AutomationProperties.AutomationId="RetryButton"
+                                                Style="{StaticResource SoftButton}" Content="Try again"
+                                                HorizontalAlignment="Left" Margin="0,8,0,0"
+                                                Click="Retry_Click" />
+                                    </StackPanel>
                                 </Grid>
                             </ScrollViewer>
                             <!-- Rate this reply, bottom left under it (see TurnReview). -->

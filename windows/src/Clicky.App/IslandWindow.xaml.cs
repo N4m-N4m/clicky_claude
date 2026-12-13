@@ -223,6 +223,10 @@ public partial class IslandWindow : Window, IReportState, ICopySource
         _viewModel.PropertyChanged += OnViewModelChanged;
         SessionContent.ReviewSubmitted += SubmitReview;
         SessionContent.ReplayRequested += turn => ReplayGuideRequested?.Invoke(turn);
+        SessionContent.RetryRequested += at =>
+        {
+            if (_sessions?.Get(at) is { } turn) RetryRequested?.Invoke(turn);
+        };
         CompactLayer.SizeChanged += (_, _) => Retarget();
         ExpandedLayer.SizeChanged += (_, _) =>
         {
@@ -331,6 +335,24 @@ public partial class IslandWindow : Window, IReportState, ICopySource
             SubmitTask(text);
         else
             SubmitText(text, SpeakReplies);
+    }
+
+    /// <summary>The user pressed Stop: a running task when one is shown, otherwise the reply in progress.</summary>
+    public event Action<bool>? StopRequested;
+
+    private void StopTurn_Click(object sender, RoutedEventArgs e) =>
+        StopRequested?.Invoke(_showingTask && _viewModel.IsAgentRunning);
+
+    /// <summary>A turn the user wants to run again (it failed): its words and how it was asked.</summary>
+    public event Action<SessionTurn>? RetryRequested;
+
+    private void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.LastPromptText is not { Length: > 0 } prompt) return;
+        var last = _sessions?.Current?.Turns.LastOrDefault();
+        RetryRequested?.Invoke(last is not null && last.Prompt == prompt.Trim()
+            ? last
+            : new SessionTurn(DateTimeOffset.Now, _showingTask ? SessionTurnMode.Do : SessionTurnMode.Ask, prompt, null));
     }
 
     /// <summary>Hands a task to an agent (also used by the command pipe).</summary>
@@ -1177,6 +1199,8 @@ public partial class IslandWindow : Window, IReportState, ICopySource
                 _ => _showingTask && _showReply ? "Task finished" : _viewModel.LlmModelDisplay,
             };
         StatusText.ToolTip = StatusText.Text;
+        // Listening ends when the keys are let go; everything after that can be stopped.
+        StopTurnButton.Visibility = IsBusy && _viewModel.VoiceState != VoiceState.Listening ? Visibility.Visible : Visibility.Collapsed;
 
         // The panel's chat shows the turn in progress above the recorded ones.
         var running = _viewModel.VoiceState is VoiceState.Processing or VoiceState.Responding

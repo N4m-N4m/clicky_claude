@@ -57,6 +57,7 @@ internal sealed class GuideController : IGuideView, IDisposable
         _card = new GuideCardWindow(goal);
         _card.SkipRequested += () => _ = _session!.SkipAsync();
         _card.ExpandRequested += () => ExpandRequested?.Invoke();
+        _card.StepFlagged += problem => _ = _session!.ReportStepAsync(problem);
         // No voice at all (no speech set up): no button. Otherwise it starts as the chat's Speak reply said.
         _card.ShowVoice(voice is NullSpeechSynthesizer ? null : muted);
         _card.MuteToggled += SetMuted;

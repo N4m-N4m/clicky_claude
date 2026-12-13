@@ -77,7 +77,20 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <local:TurnReview Loaded="Review_Loaded" Submitted="Review_Submitted" />
-                                    <Button Grid.Column="1" Style="{StaticResource QuietButton}" VerticalAlignment="Top"
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <!-- A failed turn (usage limit, no connection, a task that failed) runs again as it was asked. -->
+                                    <Button Style="{StaticResource QuietButton}" VerticalAlignment="Top"
+                                            AutomationProperties.AutomationId="RetryTurn"
+                                            ToolTip="Send this again"
+                                            Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                            Click="Retry_Click">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="11"
+                                                       VerticalAlignment="Center" Margin="0,1,6,0" />
+                                            <TextBlock Text="Try again" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource QuietButton}" VerticalAlignment="Top"
                                             AutomationProperties.AutomationId="ReplayGuide"
                                             ToolTip="Run this guide again from its steps"
                                             Visibility="{Binding CanReplay, Converter={StaticResource BoolToVis}}"
@@ -88,6 +101,7 @@
                                             <TextBlock Text="Replay guide" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </DataTemplate>

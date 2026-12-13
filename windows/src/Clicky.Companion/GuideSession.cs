@@ -63,6 +63,9 @@ public sealed record GuideOutcome(string Message, bool Success, IReadOnlyList<st
     IReadOnlyList<string>? Plan = null, IReadOnlyList<string>? Problems = null,
     TurnUsage? PlanningUsage = null, TurnUsage? CheckingUsage = null);
 
+/// <summary>What the user can flag about the current step on the guide card.</summary>
+public enum GuideStepProblem { WrongPlace, AlreadyDone, NotNeeded }
+
 /// <summary>What a guide session shows and does on screen.</summary>
 public interface IGuideView
 {
@@ -347,6 +350,9 @@ public sealed class GuideSession : IDisposable
     private const string StartTrigger = "the guide just started; plan it";
     private const string ReplayTrigger = "the guide just started again from an earlier plan: check where the user is and point at the step to do now";
     private const string SkipTrigger = "the user skipped a step and wants the next one; point at the step to do now";
+    private const string WrongPlaceTrigger = "the user says you pointed at the wrong place for the current step: look at the screen again and point at its real target";
+    private const string AlreadyDoneTrigger = "the user says they already did the previous step (the check missed it); point at the step to do now";
+    private const string NotNeededTrigger = "the user says the previous step wasn't needed and skipped it; point at the step to do now";
 
     private readonly string _goal;
     private readonly ILlmClient _planner;
@@ -501,6 +507,30 @@ public sealed class GuideSession : IDisposable
 
     /// <summary>The user wants the next step without doing this one.</summary>
     public Task SkipAsync() => EvaluateCoreAsync(null, SkipTrigger, skip: true);
+
+    /// <summary>
+    /// The user flagged the current step on the card. Each kind is acted on at once and kept in
+    /// <see cref="Problems"/> (so the planner avoids it and the app's guides.md learns it):
+    /// a wrong pointer is looked at again, a missed input or an unneeded step moves the guide on.
+    /// </summary>
+    public Task ReportStepAsync(GuideStepProblem problem)
+    {
+        if (IsFinished || CurrentStep is not { } step) return Task.CompletedTask;
+        DebugLog.Write($"[GUIDE] user flagged step={StepNumber} problem={problem}");
+        switch (problem)
+        {
+            case GuideStepProblem.WrongPlace:
+                NoteProblem($"step \"{step}\": the user says the pointer was on the wrong place" +
+                            (_lastSeen is { } seen ? $" (the checker saw: {seen})" : ""));
+                return EvaluateCoreAsync(null, WrongPlaceTrigger, skip: false);
+            case GuideStepProblem.AlreadyDone:
+                NoteProblem($"step \"{step}\": the user did it, but the check didn't see it");
+                return EvaluateCoreAsync(null, AlreadyDoneTrigger, skip: true);
+            default:
+                NoteProblem($"step \"{step}\": the user says this step isn't needed");
+                return EvaluateCoreAsync(null, NotNeededTrigger, skip: true);
+        }
+    }
 
     private bool _stoppedByUser;
 

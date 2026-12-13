@@ -75,6 +75,18 @@ public class ReportFixesTests : IDisposable
         Assert.Null(SessionView.TurnItem.UsageLine(new TurnDetails()));
     }
 
+    [Theory]
+    [InlineData(SessionTurnMode.Ask, "Claude's usage limit is reached", null, true)]
+    [InlineData(SessionTurnMode.Ask, null, null, false)]
+    [InlineData(SessionTurnMode.Do, null, "Failed", true)]
+    [InlineData(SessionTurnMode.Do, null, "Done", false)]
+    [InlineData(SessionTurnMode.Guide, "boom", null, false)] // guides have Replay
+    public void FailedTurns_CanBeSentAgain(SessionTurnMode mode, string? error, string? outcome, bool retry)
+    {
+        var turn = new SessionTurn(DateTimeOffset.Now, mode, "q", null, error, outcome is null ? null : new TurnDetails(Outcome: outcome));
+        Assert.Equal(retry, new SessionView.TurnItem(turn, new TurnRef("s", 0)).CanRetry);
+    }
+
     // ===== Finding a chat =====
 
     [Fact]

@@ -382,6 +382,19 @@ public partial class App : Application
             _companionManager?.SubmitTypedPrompt(text, speak, _markup is { IsDrawing: false } m && !m.Summary.IsEmpty ? m.Summary : null);
         _promptBox.GuideSubmitted += (goal, speak) => StartGuide(goal, speak);
         _promptBox.ReplayGuideRequested += turn => ReplayGuide(turn);
+        // Try again on a failed turn: the same words, asked the same way.
+        _promptBox.RetryRequested += turn =>
+        {
+            DebugLog.Write($"[RETRY] mode={turn.Mode} chars={turn.Prompt.Length}");
+            if (turn.Mode == SessionTurnMode.Do) StartAgentTask(turn.Prompt, activate: false);
+            else _promptBox.SubmitText(turn.Prompt, _promptBox.SpeakReplies);
+        };
+        // Stop: the running task, or the reply Clicky is thinking about or speaking.
+        _promptBox.StopRequested += task =>
+        {
+            if (task) _agentTasks?.StopAll();
+            else _companionManager?.StopCurrentTurn();
+        };
         _promptBox.DrawRequested += () => StartMarkup(fromPromptBox: true);
         _promptBox.MarksDiscarded += () => _markup?.Clear();
         // Tasks the user starts show their plan for approval before anything changes.

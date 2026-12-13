@@ -47,6 +47,14 @@ public partial class SessionView : UserControl
     /// <summary>The user asked to run a recorded guide again.</summary>
     public event Action<TurnRef>? ReplayRequested;
 
+    /// <summary>The user asked to send a failed turn again.</summary>
+    public event Action<TurnRef>? RetryRequested;
+
+    private void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: TurnItem item }) RetryRequested?.Invoke(item.Ref);
+    }
+
     private void Review_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is TurnReview { DataContext: TurnItem item } review) review.Rating = item.Rating;
@@ -88,6 +96,9 @@ public partial class SessionView : UserControl
             };
             TimeText = turn.At.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
             CanReplay = turn.Mode == SessionTurnMode.Guide;
+            // Guides have Replay; a question or task that failed can be sent again.
+            CanRetry = turn.Mode != SessionTurnMode.Guide &&
+                       (!string.IsNullOrWhiteSpace(turn.Error) || turn.Details?.Outcome is "Failed" or "Stopped");
             Steps = turn.Mode == SessionTurnMode.Guide ? GuideSteps(turn) : Array.Empty<StepItem>();
             UsageText = UsageLine(turn.Details);
         }
@@ -136,6 +147,7 @@ public partial class SessionView : UserControl
         public IReadOnlyList<StepItem> Steps { get; }
         public bool HasSteps => Steps.Count > 0;
         public bool CanReplay { get; }
+        public bool CanRetry { get; }
 
         public IEnumerable<KeyValuePair<string, string>> CopyItems()
         {
