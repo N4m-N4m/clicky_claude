@@ -16,11 +16,25 @@ public static class DebugLog
 {
     private static readonly object _lock = new();
     // CLICKY_DEBUG_LOG moves the log (the test suite sets it): runs of fake turns
-    // must never land in the user's log, which right-click reports quote.
+    // must never land in the user's log, which right-click reports quote. Hosts other
+    // than Clicky's own programs (design renders, probes, tools loading Clicky's code)
+    // log to a temp file for the same reason.
     private static readonly string _logPath =
         Environment.GetEnvironmentVariable("CLICKY_DEBUG_LOG") is { Length: > 0 } custom
             ? custom
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Clicky", "debug.log");
+            : IsClickyProcess(CurrentProcessName())
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Clicky", "debug.log")
+                : Path.Combine(Path.GetTempPath(), "clicky-hosted", "debug.log");
+
+    /// <summary>"Clicky.App", "Clicky.Bridge": Clicky's own programs write the user's log.</summary>
+    internal static bool IsClickyProcess(string? name) =>
+        name is not null && name.StartsWith("Clicky.", StringComparison.OrdinalIgnoreCase);
+
+    private static string? CurrentProcessName()
+    {
+        try { return System.Diagnostics.Process.GetCurrentProcess().ProcessName; }
+        catch { return null; }
+    }
 
     /// <summary>Absolute path of the log file on disk (for tests and error UX).</summary>
     public static string LogFilePath => _logPath;

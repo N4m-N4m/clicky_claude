@@ -87,6 +87,15 @@ public class ReportFixesTests : IDisposable
         Assert.Equal(retry, new SessionView.TurnItem(turn, new TurnRef("s", 0)).CanRetry);
     }
 
+    [Theory]
+    [InlineData("Clicky.App", true)]
+    [InlineData("Clicky.Bridge", true)]
+    [InlineData("WpfSnapshot", false)]
+    [InlineData("testhost", false)]
+    [InlineData(null, false)]
+    public void OnlyClickysOwnProgramsWriteTheUsersLog(string? process, bool real) =>
+        Assert.Equal(real, DebugLog.IsClickyProcess(process));
+
     // ===== Finding a chat =====
 
     [Fact]
