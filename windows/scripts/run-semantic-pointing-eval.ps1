@@ -87,7 +87,7 @@ function Invoke-AnthropicFixture($apiKey, $model, $fixture, $imagePath) {
     $base64 = [Convert]::ToBase64String($bytes)
     $body = @{
         model = $model
-        max_tokens = 512
+        max_tokens = 16000  # thinking counts toward this
         messages = @(
             @{
                 role = "user"
@@ -106,7 +106,7 @@ function Invoke-AnthropicFixture($apiKey, $model, $fixture, $imagePath) {
     }
 
     $response = Invoke-RestMethod -Method Post -Uri "https://api.anthropic.com/v1/messages" -Headers $headers -Body $body
-    return ($response.content | ForEach-Object { $_.text }) -join ""
+    return ($response.content | Where-Object { $_.type -eq "text" } | ForEach-Object { $_.text }) -join ""
 }
 
 function Invoke-ZaiFixture($apiKey, $model, $fixture, $imagePath) {
@@ -146,7 +146,7 @@ $provider = $settings.LlmProvider
 $model = $settings.LlmModel
 
 if ([string]::IsNullOrWhiteSpace($model)) {
-    $model = if ($provider -eq "zai") { "glm-4.6v" } else { "claude-sonnet-4-6" }
+    $model = if ($provider -eq "zai") { "glm-4.6v" } else { "claude-sonnet-5-6" }
 }
 
 $apiKey = if ($provider -eq "zai") { $secrets.zai_api_key } else { $secrets.anthropic_api_key }

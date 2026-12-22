@@ -184,7 +184,7 @@ public class ClaudeCodeClientTests
     }
 
     [Theory]
-    [InlineData("anthropic", "claude-opus-4-6", "claude-code", "sonnet")]
+    [InlineData("anthropic", "claude-opus-5-6", "claude-code", "sonnet")]
     [InlineData("zai", "glm-4.5v", "claude-code", "sonnet")]
     [InlineData("claude-code", "opus", "claude-code", "opus")]
     [InlineData("codex", "gpt-5.4", "codex", "gpt-5.4")]

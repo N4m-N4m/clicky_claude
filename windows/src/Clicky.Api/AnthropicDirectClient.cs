@@ -19,7 +19,7 @@ public sealed class AnthropicDirectClient : ILlmClient
     private readonly HttpClient _http;
     private readonly string _model;
 
-    public AnthropicDirectClient(string apiKey, string model = "claude-sonnet-4-6", HttpClient? httpClient = null)
+    public AnthropicDirectClient(string apiKey, string model = "claude-sonnet-5-6", HttpClient? httpClient = null)
     {
         _model = model;
 
@@ -80,7 +80,10 @@ public sealed class AnthropicDirectClient : ILlmClient
         var body = new
         {
             model = _model,
-            max_tokens = 1024,
+            // Thinking is always on for these models and counts toward max_tokens, so leave room
+            // for it; low effort keeps spoken replies quick.
+            max_tokens = 16000,
+            output_config = new { effort = "low" },
             stream = true,
             system = systemPrompt,
             messages
@@ -127,6 +130,8 @@ public sealed class AnthropicDirectClient : ILlmClient
             var textDelta = ExtractTextDelta(payload);
             if (textDelta is not null)
                 yield return textDelta;
+            else if (IsRefusal(payload))
+                throw new HttpRequestException("Claude declined this request.");
         }
     }
 
@@ -173,6 +178,28 @@ public sealed class AnthropicDirectClient : ILlmClient
             // Malformed JSON — skip this event
         }
         return null;
+    }
+
+    /// <summary>
+    /// True for the <c>message_delta</c> event that says a safety classifier declined the
+    /// request (it arrives with HTTP 200, so the status code doesn't show it).
+    /// </summary>
+    internal static bool IsRefusal(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            return root.TryGetProperty("type", out var type) &&
+                   type.GetString() == "message_delta" &&
+                   root.TryGetProperty("delta", out var delta) &&
+                   delta.TryGetProperty("stop_reason", out var stopReason) &&
+                   stopReason.GetString() == "refusal";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

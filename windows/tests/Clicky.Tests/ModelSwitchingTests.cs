@@ -109,10 +109,10 @@ public class ModelSwitchingTests
         var changed = new List<string>();
         vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName!);
 
-        vm.LlmModelDisplay = "Claude Sonnet 4.6";
+        vm.LlmModelDisplay = "Claude Sonnet 5.6";
 
         Assert.Contains("LlmModelDisplay", changed);
-        Assert.Equal("Claude Sonnet 4.6", vm.LlmModelDisplay);
+        Assert.Equal("Claude Sonnet 5.6", vm.LlmModelDisplay);
     }
 
     [Fact]
@@ -145,9 +145,9 @@ public class ModelSwitchingTests
         var entries = BuildModelMenuEntries(secrets, settings);
 
         // Anthropic models should be disabled
-        Assert.False(entries[0].IsEnabled); // Claude Sonnet 4.6
-        Assert.False(entries[1].IsEnabled); // Claude Haiku 4.5
-        Assert.False(entries[2].IsEnabled); // Claude Opus 4.6
+        Assert.False(entries[0].IsEnabled); // Claude Sonnet 5.6
+        Assert.False(entries[1].IsEnabled); // Claude Haiku 5.5
+        Assert.False(entries[2].IsEnabled); // Claude Opus 5.6
         Assert.NotNull(entries[0].DisabledTooltip);
 
         // z.ai models should be enabled
@@ -244,11 +244,11 @@ public class ModelSwitchingTests
         var entries = BuildModelMenuEntries(secrets, settings);
 
         Assert.Equal("anthropic", entries[0].Provider);
-        Assert.Equal("claude-sonnet-4-6", entries[0].Model);
+        Assert.Equal("claude-sonnet-5-6", entries[0].Model);
         Assert.Equal("anthropic", entries[1].Provider);
-        Assert.Equal("claude-haiku-4-5", entries[1].Model);
+        Assert.Equal("claude-haiku-5-5", entries[1].Model);
         Assert.Equal("anthropic", entries[2].Provider);
-        Assert.Equal("claude-opus-4-6", entries[2].Model);
+        Assert.Equal("claude-opus-5-6", entries[2].Model);
         Assert.Equal("openai", entries[3].Provider);
         Assert.Equal("gpt-5.2", entries[3].Model);
         Assert.Equal("zai", entries[4].Provider);
@@ -316,9 +316,9 @@ public class ModelSwitchingTests
 
         return new List<ModelMenuEntry>
         {
-            new() { Provider = "anthropic", Model = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
-            new() { Provider = "anthropic", Model = "claude-haiku-4-5", DisplayName = "Claude Haiku 4.5", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
-            new() { Provider = "anthropic", Model = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
+            new() { Provider = "anthropic", Model = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
+            new() { Provider = "anthropic", Model = "claude-haiku-5-5", DisplayName = "Claude Haiku 5.5", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
+            new() { Provider = "anthropic", Model = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", IsEnabled = hasAnthropicKey, DisabledTooltip = hasAnthropicKey ? null : disabledAnthropicTip },
             new() { Provider = "openai", Model = "gpt-5.2", DisplayName = "GPT-5.2", IsEnabled = hasOpenAiKey, DisabledTooltip = hasOpenAiKey ? null : disabledOpenAiTip },
             new() { Provider = "zai", Model = "glm-4.6v", DisplayName = "GLM-4.6V", IsEnabled = hasZaiKey, DisabledTooltip = hasZaiKey ? null : disabledZaiTip },
             new() { Provider = "zai", Model = "glm-4.5v", DisplayName = "GLM-4.5V", IsEnabled = hasZaiKey, DisabledTooltip = hasZaiKey ? null : disabledZaiTip },

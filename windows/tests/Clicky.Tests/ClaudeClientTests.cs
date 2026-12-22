@@ -20,7 +20,7 @@ public class ClaudeClientTests
         var sseLines = new[]
         {
             "event: message_start",
-            """data: {"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-6","stop_reason":null}}""",
+            """data: {"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5-6","stop_reason":null}}""",
             "",
             "event: content_block_start",
             """data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
@@ -93,6 +93,24 @@ public class ClaudeClientTests
 
         var contentBlockStop = """{"type":"content_block_stop","index":0}""";
         Assert.Null(AnthropicDirectClient.ExtractTextDelta(contentBlockStop));
+    }
+
+    [Fact]
+    public void ExtractTextDelta_ReturnsNull_ForThinkingDelta()
+    {
+        // The 5.6 models always think, so replies can start with a thinking block.
+        Assert.Null(AnthropicDirectClient.ExtractTextDelta(
+            """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}"""));
+    }
+
+    [Fact]
+    public void IsRefusal_OnlyForRefusalStopReason()
+    {
+        Assert.True(AnthropicDirectClient.IsRefusal(
+            """{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null}}"""));
+        Assert.False(AnthropicDirectClient.IsRefusal(
+            """{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null}}"""));
+        Assert.False(AnthropicDirectClient.IsRefusal("{broken"));
     }
 
     [Fact]

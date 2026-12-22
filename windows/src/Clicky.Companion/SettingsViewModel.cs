@@ -419,9 +419,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public static IReadOnlyList<ModelChoice> AnthropicModels { get; } = new[]
     {
-        new ModelChoice("claude-sonnet-4-6", "Claude Sonnet 4.6"),
-        new ModelChoice("claude-haiku-4-5", "Claude Haiku 4.5"),
-        new ModelChoice("claude-opus-4-6", "Claude Opus 4.6"),
+        new ModelChoice("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+        new ModelChoice("claude-haiku-5-5", "Claude Haiku 5.5"),
+        new ModelChoice("claude-opus-5-6", "Claude Opus 5.6"),
     };
 
     public static IReadOnlyList<ModelChoice> OpenAiModels { get; } = new[]
@@ -789,7 +789,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             request.Headers.Add("x-api-key", key);
             request.Headers.Add("anthropic-version", "2023-06-01");
             request.Content = new StringContent(
-                """{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}""",
+                """{"model":"claude-haiku-5-5","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}""",
                 Encoding.UTF8, "application/json");
 
             using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);

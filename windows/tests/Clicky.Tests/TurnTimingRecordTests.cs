@@ -12,7 +12,7 @@ public sealed class TurnTimingRecordTests
     public void Mark_FormatsStableTurnLineWithCorrelationProviderModelAndTime()
     {
         var now = 42L;
-        var record = new TurnTimingRecord("anthropic", "claude-sonnet-4-6", () => now);
+        var record = new TurnTimingRecord("anthropic", "claude-sonnet-5-6", () => now);
 
         record.Mark("llm-request-start", "history=1 screens=1");
 
@@ -20,7 +20,7 @@ public sealed class TurnTimingRecordTests
         Assert.Contains("[TURN] id=", line);
         Assert.Contains("t=42ms", line);
         Assert.Contains("provider=anthropic", line);
-        Assert.Contains("model=claude-sonnet-4-6", line);
+        Assert.Contains("model=claude-sonnet-5-6", line);
         Assert.Contains("event=llm-request-start", line);
         Assert.Contains("history=1 screens=1", line);
     }
